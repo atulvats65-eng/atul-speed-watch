@@ -5,12 +5,10 @@ import { providerCall, guessKind, parseBalance } from "../lib/smmClient";
 import { Button, Card, Field, Input } from "./ui";
 import { toast } from "./Toast";
 
-const YOYO_URL = "https://yoyomedia.in/api/v2";
-
 export default function SettingsSmm() {
   const saved = useApiCfg();
   const imported = useApiServices();
-  const [url, setUrl] = useState(saved.url || YOYO_URL);
+  const [url, setUrl] = useState(saved.url || "");
   const [key, setKey] = useState(saved.key);
   const [backupUrl, setBackupUrl] = useState(saved.backupUrl);
   const [backupKey, setBackupKey] = useState(saved.backupKey);
@@ -19,14 +17,20 @@ export default function SettingsSmm() {
   const [balance, setBalance] = useState<string | null>(null);
 
   const persist = (withBackup = true) => {
+    const u = url.trim();
+    if (!u) {
+      toast("API URL daaliye (https://…).", "error");
+      return false;
+    }
     saveApiCfg({
-      url: url.trim() || YOYO_URL,
+      url: u,
       key: key.trim(),
       backupUrl: withBackup ? backupUrl.trim() : "",
       backupKey: withBackup ? backupKey.trim() : "",
       likesServiceId: likesSvc.trim() || undefined,
     });
     toast("API config save ho gayi.");
+    return true;
   };
 
   const connect = async () => {
@@ -37,7 +41,7 @@ export default function SettingsSmm() {
     setBusy(true);
     setBalance(null);
     try {
-      const r = await providerCall(url, key, "balance");
+      const r = await providerCall(url.trim(), key.trim(), "balance");
       if (!r.ok) {
         toast(r.error ?? "Connection failed", "error");
         return;
@@ -58,13 +62,13 @@ export default function SettingsSmm() {
   };
 
   const importServices = async () => {
-    if (!saved.key) {
+    if (!saved.key || !saved.url) {
       toast("Pehle Connect & Test dabayein (key save ho jayegi).", "error");
       return;
     }
     setBusy(true);
     try {
-      const r = await providerCall(saved.url || YOYO_URL, saved.key, "services");
+      const r = await providerCall(saved.url, saved.key, "services");
       if (!r.ok) {
         toast(r.error ?? "Services load nahi hui", "error");
         return;
@@ -92,7 +96,7 @@ export default function SettingsSmm() {
     }
   };
 
-  const configured = !!saved.key;
+  const configured = !!saved.key && !!saved.url;
 
   return (
     <div className="mx-auto max-w-3xl space-y-4">
@@ -101,7 +105,8 @@ export default function SettingsSmm() {
       <Card className="space-y-4 p-6">
         <div className="flex items-center justify-between">
           <p className="text-sm text-slate-600">
-            YoYo Media API v2 pre-set hai. Bas apni API key daalo aur Connect dabao.
+            Apne SMM provider ka API URL aur key daalo. Connect & Test se balance
+            confirm ho jayega; Import services se services aa jayengi.
           </p>
           <span
             className={`rounded-full px-3 py-1 text-xs font-medium ${
@@ -114,7 +119,7 @@ export default function SettingsSmm() {
 
         <div className="grid gap-4 sm:grid-cols-2">
           <Field label="API URL">
-            <Input value={url} onChange={(e) => setUrl(e.target.value)} />
+            <Input placeholder="https://your-provider.com/api/v2" value={url} onChange={(e) => setUrl(e.target.value)} />
           </Field>
           <Field label="API Key">
             <Input type="password" placeholder="••••••••" value={key} onChange={(e) => setKey(e.target.value)} />

@@ -14,15 +14,15 @@ const MAX_BODY = 1024 * 1024; // 1 MB
 const TIMEOUT_MS = 10_000;
 const MAX_REDIRECTS = 3;
 
-// Default SMM provider host(s) allowed out of the box. Operators can extend via
-// the PROVIDER_ALLOW_HOSTS env (comma separated). This keeps the panel working
-// with its built-in provider without opening an open SSRF proxy.
+// SMM provider host allowlist. Operators can set PROVIDER_ALLOW_HOSTS env
+// (comma separated) to restrict the proxy to specific hosts. If not set, any
+// public https host is allowed (still protected by https-only + DNS/private-IP
+// rejection), so any SMM panel can be configured.
 function allowedHosts() {
-  const envHosts = (process.env.PROVIDER_ALLOW_HOSTS || "")
+  return (process.env.PROVIDER_ALLOW_HOSTS || "")
     .split(",")
     .map((s) => s.trim().toLowerCase())
     .filter(Boolean);
-  return [...new Set(["yoyomedia.in", ...envHosts])];
 }
 
 function isPrivateIp(ip) {
@@ -64,7 +64,11 @@ export async function assertSafeTarget(urlStr, { allowlist } = {}) {
   if (allowlist !== false) {
     list = allowlist || allowedHosts();
   }
-  if (list && !list.includes(host)) throw new Error(`Host not allowed: ${host}`);
+  // Only enforce the host allowlist when an explicit list is provided; an empty
+  // list (no PROVIDER_ALLOW_HOSTS env) means any public https host is allowed.
+  if (Array.isArray(list) && list.length > 0 && !list.includes(host)) {
+    throw new Error(`Host not allowed: ${host}`);
+  }
 
   let addrs;
   try {
