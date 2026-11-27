@@ -270,7 +270,6 @@ export function cloudWriteApiCfg(cfg: ApiCfg) {
       key: cfg.key,
       backup_url: cfg.backupUrl,
       backup_key: cfg.backupKey,
-      likes_service_id: cfg.likesServiceId || null,
       updated_at: iso(),
     },
     { onConflict: "owner_code" },
@@ -283,7 +282,7 @@ export function cloudWatchApiCfg(cb: (cfg: ApiCfg) => void) {
   if (!sb || !isSupabaseReady() || !owner) return () => {};
   const load = () => {
     sb.from("api_configs")
-      .select("url, key, backup_url, backup_key, likes_service_id")
+      .select("url, key, backup_url, backup_key")
       .eq("owner_code", owner)
       .maybeSingle()
       .then(({ data }) => {
@@ -293,7 +292,6 @@ export function cloudWatchApiCfg(cb: (cfg: ApiCfg) => void) {
           key: data.key || "",
           backupUrl: data.backup_url || "",
           backupKey: data.backup_key || "",
-          likesServiceId: data.likes_service_id || undefined,
         });
       });
   };
