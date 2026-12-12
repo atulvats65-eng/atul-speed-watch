@@ -43,6 +43,7 @@ const PROFILES = {
   micro: { minDrop: 40, maxDrop: 70, minGap: 5, maxGap: 10 },
   scurve: { minDrop: 100, maxDrop: 170, minGap: 15, maxGap: 30 },
   stealth: { minDrop: 6, maxDrop: 12, minGap: 1, maxGap: 4 },
+  rand45: { minDrop: 100, maxDrop: 250, minGap: 45, maxGap: 45 },
 };
 
 function isNight(t) {

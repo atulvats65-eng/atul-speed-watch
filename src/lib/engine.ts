@@ -21,7 +21,7 @@ export interface Service {
 // imported from the SMM API). See `store.ts` (`useServices`/`addService`). No
 // hardcoded defaults — only services the user adds are shown.
 
-export type SpeedProfile = "safe" | "normal" | "turbo" | "micro" | "scurve" | "stealth" | "custom";
+export type SpeedProfile = "safe" | "normal" | "turbo" | "micro" | "scurve" | "stealth" | "rand45" | "custom";
 export type NightMode = "none" | "pause" | "slow";
 
 export interface ProfileParams {
@@ -40,6 +40,8 @@ export const PROFILES: Record<Exclude<SpeedProfile, "custom">, ProfileParams> = 
   micro: { minDrop: 40, maxDrop: 70, minGap: 5, maxGap: 10, label: "Micro Fast" },
   scurve: { minDrop: 100, maxDrop: 170, minGap: 15, maxGap: 30, label: "S-Curve" },
   stealth: { minDrop: 6, maxDrop: 12, minGap: 1, maxGap: 4, label: "Stealth" },
+  // Every 45 minutes, deliver a random batch of 100–250 units.
+  rand45: { minDrop: 100, maxDrop: 250, minGap: 45, maxGap: 45, label: "Random 45min" },
 };
 
 export interface Order {
