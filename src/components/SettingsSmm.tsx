@@ -6,12 +6,15 @@ import { providerCall, guessKind, parseBalance } from "../lib/smmClient";
 import { Button, Card, Field, Input } from "./ui";
 import { toast } from "./Toast";
 
-const KINDS: ServiceKind[] = ["views", "likes", "followers", "comments"];
+const KINDS: ServiceKind[] = ["views", "likes", "followers", "comments", "shares", "saves", "reposts"];
 const KIND_LABEL: Record<ServiceKind, string> = {
   views: "Views",
   likes: "Likes",
   followers: "Followers",
   comments: "Comments",
+  shares: "Shares",
+  saves: "Saves",
+  reposts: "Reposts",
 };
 
 export default function SettingsSmm() {
@@ -24,9 +27,9 @@ export default function SettingsSmm() {
   const [likesSvc, setLikesSvc] = useState(saved.likesServiceId ?? "");
   const [busy, setBusy] = useState(false);
   const [balance, setBalance] = useState<string | null>(null);
-  const [kindInputs, setKindInputs] = useState<Record<ServiceKind, { url: string; key: string }>>(() => {
-    const m = {} as Record<ServiceKind, { url: string; key: string }>;
-    for (const k of KINDS) m[k] = saved.providers?.[k] || { url: "", key: "" };
+  const [kindInputs, setKindInputs] = useState<Record<ServiceKind, { url: string; key: string; serviceId: string }>>(() => {
+    const m = {} as Record<ServiceKind, { url: string; key: string; serviceId: string }>;
+    for (const k of KINDS) m[k] = { ...(saved.providers?.[k] || { url: "", key: "" }), serviceId: saved.providers?.[k]?.serviceId || "" };
     return m;
   });
 
@@ -36,12 +39,16 @@ export default function SettingsSmm() {
       toast("API URL daaliye (https://…).", "error");
       return false;
     }
-    const providers = {} as Partial<Record<ServiceKind, { url: string; key: string }>>;
+    const providers = {} as Partial<Record<ServiceKind, { url: string; key: string; serviceId?: string }>>;
     let hasProvider = false;
     for (const k of KINDS) {
       const p = kindInputs[k];
       if (p.url.trim() && p.key.trim()) {
-        providers[k] = { url: p.url.trim(), key: p.key.trim() };
+        providers[k] = {
+          url: p.url.trim(),
+          key: p.key.trim(),
+          serviceId: p.serviceId.trim() || undefined,
+        };
         hasProvider = true;
       }
     }
@@ -171,7 +178,7 @@ export default function SettingsSmm() {
           </p>
           <div className="space-y-3">
             {KINDS.map((k) => (
-              <div key={k} className="grid gap-3 sm:grid-cols-[130px_1fr_1fr]">
+              <div key={k} className="grid gap-3 sm:grid-cols-[130px_1fr_1fr_120px]">
                 <div className="flex items-center font-medium text-slate-700">{KIND_LABEL[k]}</div>
                 <Input
                   placeholder="https://provider.com/api/v2"
@@ -186,6 +193,13 @@ export default function SettingsSmm() {
                   value={kindInputs[k].key}
                   onChange={(e) =>
                     setKindInputs((m) => ({ ...m, [k]: { ...m[k], key: e.target.value } }))
+                  }
+                />
+                <Input
+                  placeholder="Service ID"
+                  value={kindInputs[k].serviceId}
+                  onChange={(e) =>
+                    setKindInputs((m) => ({ ...m, [k]: { ...m[k], serviceId: e.target.value } }))
                   }
                 />
               </div>

@@ -3,7 +3,7 @@
 
 import { useSyncExternalStore } from "react";
 
-export type ServiceKind = "views" | "likes" | "followers" | "comments";
+export type ServiceKind = "views" | "likes" | "followers" | "comments" | "shares" | "saves" | "reposts";
 
 export interface Service {
   id: string;

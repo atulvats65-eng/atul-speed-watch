@@ -6,6 +6,9 @@ export function guessKind(name: string): ServiceKind {
   if (n.includes("like")) return "likes";
   if (n.includes("follow") || n.includes("subscri")) return "followers";
   if (n.includes("comment")) return "comments";
+  if (n.includes("share")) return "shares";
+  if (n.includes("save") || n.includes("bookmark")) return "saves";
+  if (n.includes("repost") || n.includes("re-post")) return "reposts";
   return "views";
 }
 

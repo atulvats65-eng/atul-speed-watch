@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { chargeFor, newOrderId, schedule, mergeToMin } from "../lib/engine";
-import type { NightMode, Order, SpeedProfile } from "../lib/engine";
+import type { NightMode, Order, ServiceKind, SpeedProfile } from "../lib/engine";
 import { addOrder, useApiCfg, useSession, useServices } from "../lib/store";
 import { isDispatchReady } from "../lib/supabase";
 import { cloudWriteBatches } from "../lib/cloud";
@@ -78,6 +78,11 @@ export default function NewOrder({ onDone }: { onDone: () => void }) {
   // Bonus-likes only work when a likes service id is configured.
   const likesDisabled = !apiCfg.likesServiceId;
 
+  // Per-kind provider service id: if this service's kind has its own provider
+  // with a service id configured, use that for the order (instead of the
+  // service's svcId). This lets each SMM panel map to its own service id.
+  const kindProviderServiceId = apiCfg.providers?.[service?.kind as ServiceKind]?.serviceId;
+
   const previewOrder = {
     id: "preview",
     serviceId: service?.id ?? "",
@@ -94,6 +99,21 @@ export default function NewOrder({ onDone }: { onDone: () => void }) {
     humanize,
     ...(durationMs ? { durationMs } : {}),
     ...(autoHuman ? { autoHuman: true } : {}),
+  };
+
+  // Estimated delivery time based on the current profile + quantity + options.
+  const estimatedMs = useMemo(() => {
+    const ticks = schedule(previewOrder);
+    if (ticks.length === 0) return 0;
+    return ticks[ticks.length - 1]!.t - previewOrder.createdAt;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [quantity, profile, night, humanize, autoHuman, durationMs, cMinDrop, cMaxDrop, cMinGap, cMaxGap]);
+  const fmtDur = (ms: number) => {
+    const m = Math.round(ms / 60000);
+    if (m < 60) return `${m} min`;
+    const h = Math.floor(m / 60);
+    const r = m % 60;
+    return r ? `${h} hr ${r} min` : `${h} hr`;
   };
 
   if (services.length === 0) {
@@ -163,7 +183,7 @@ export default function NewOrder({ onDone }: { onDone: () => void }) {
     order.simulated = !batchMode;
 
     if (batchMode) {
-      order.providerServiceId = service.svcId || service.id;
+      order.providerServiceId = kindProviderServiceId || service.svcId || service.id;
       if (likesEnabled) order.likesServiceId = apiCfg.likesServiceId;
       const ticks = schedule(order);
       order.batches = mergeToMin(ticks, service.min);
@@ -331,9 +351,18 @@ export default function NewOrder({ onDone }: { onDone: () => void }) {
           </div>
         )}
 
-        <div className="flex items-center justify-between rounded-xl bg-slate-900 px-5 py-4 text-white">
-          <span className="text-sm text-slate-300">Total charge</span>
-          <span className="text-2xl font-bold">₹{charge}</span>
+        <div className="grid gap-3 sm:grid-cols-2">
+          <div className="rounded-xl bg-slate-900 px-5 py-4 text-white">
+            <span className="block text-sm text-slate-300">Total charge</span>
+            <span className="text-2xl font-bold">₹{charge}</span>
+          </div>
+          <div className="rounded-xl bg-indigo-50 px-5 py-4 text-indigo-900 ring-1 ring-indigo-100">
+            <span className="block text-sm text-indigo-500">Estimated delivery time</span>
+            <span className="text-2xl font-bold">{fmtDur(estimatedMs)}</span>
+            <span className="block text-xs text-indigo-400 mt-0.5">
+              {Number(quantity) || 1000} units · {profile} profile
+            </span>
+          </div>
         </div>
 
         <Card className="p-5">

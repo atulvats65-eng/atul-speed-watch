@@ -122,7 +122,7 @@ export interface ApiCfg {
   /** Optional per-kind provider overrides. Each service kind can have its own
    *  SMM provider (url+key). When an order's kind has a provider here, the
    *  dispatcher uses that provider instead of the main one. */
-  providers?: Partial<Record<ServiceKind, { url: string; key: string }>>;
+  providers?: Partial<Record<ServiceKind, { url: string; key: string; serviceId?: string }>>;
 }
 
 const K_API_CFG_BASE = "atul_api_cfg";
