@@ -47,7 +47,7 @@ async function getProviderConfig(ownerCode: string, kind?: string) {
   // use the global provider key. Only select columns that exist.
   const { data: own } = await sb
     .from("api_configs")
-    .select("url, key, providers")
+    .select("url, key, backup_url, backup_key, providers")
     .eq("owner_code", ownerCode)
     .maybeSingle();
   if (own?.key) {
@@ -55,7 +55,7 @@ async function getProviderConfig(ownerCode: string, kind?: string) {
   }
   const { data: g } = await sb
     .from("api_configs")
-    .select("url, key, providers")
+    .select("url, key, backup_url, backup_key, providers")
     .eq("owner_code", "global")
     .maybeSingle();
   if (!g || !g.key) return null;
@@ -63,13 +63,23 @@ async function getProviderConfig(ownerCode: string, kind?: string) {
 }
 
 // If the order's kind has its own provider configured (providers[kind]), use
-// that; otherwise fall back to the main url/key.
+// that; otherwise fall back to the main url/key. Returns an ordered list of
+// provider candidates: [primary, backup] so the dispatcher can fail over when
+// the primary is unreachable.
 function pickProvider(cfg: any, kind?: string) {
   const override = kind && cfg.providers && cfg.providers[kind];
-  if (override && override.key) {
-    return { url: override.url, key: override.key, likesServiceId: undefined, balance: undefined };
+  const primary = override && override.key
+    ? { url: override.url, key: override.key, likesServiceId: undefined, balance: undefined }
+    : { url: cfg.url, key: cfg.key, likesServiceId: undefined, balance: undefined };
+  const candidates = [primary];
+  // Backup URL/key (same panel or per-kind) is tried only when the primary is
+  // confirmed unreachable (network/timeout), never for business errors.
+  if (override && override.backupUrl && override.backupKey) {
+    candidates.push({ url: override.backupUrl, key: override.backupKey, likesServiceId: undefined, balance: undefined });
+  } else if (cfg.backup_url && cfg.backup_key) {
+    candidates.push({ url: cfg.backup_url, key: cfg.backup_key, likesServiceId: undefined, balance: undefined });
   }
-  return { url: cfg.url, key: cfg.key, likesServiceId: undefined, balance: undefined };
+  return candidates;
 }
 
 async function getOrderData(ownerCode: string, orderId: string) {
@@ -92,18 +102,24 @@ async function providerPost(config: { url: string; key: string }, params: Record
   // Cloudflare/DNS strictness can resolve the provider to an IP we block, so we
   // skip the host/private-IP allowlist here and only enforce https.
   const u = new URL(config.url);
-  if (u.protocol !== "https:") return { ok: false, error: "only https" };
+  if (u.protocol !== "https:") return { ok: false, error: "only https", unreachable: false };
 
-  const res = await fetch(config.url, {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/x-www-form-urlencoded",
-      "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/124.0.0.0 Safari/537.36",
-    },
-    body: new URLSearchParams({ key: config.key, ...params }).toString(),
-    redirect: "manual",
-    signal: AbortSignal.timeout(PROVIDER_TIMEOUT_MS),
-  });
+  let res: Response;
+  try {
+    res = await fetch(config.url, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/x-www-form-urlencoded",
+        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/124.0.0.0 Safari/537.36",
+      },
+      body: new URLSearchParams({ key: config.key, ...params }).toString(),
+      redirect: "manual",
+      signal: AbortSignal.timeout(PROVIDER_TIMEOUT_MS),
+    });
+  } catch (e) {
+    // Network error / DNS failure / timeout → provider is unreachable.
+    return { ok: false, error: e instanceof Error ? e.message : String(e), unreachable: true };
+  }
   if (res.status >= 300 && res.status < 400) {
     const loc = res.headers.get("location");
     if (loc) {
@@ -114,16 +130,21 @@ async function providerPost(config: { url: string; key: string }, params: Record
 }
 
 async function providerFetchAt(url: string, config: { url: string; key: string }, params: Record<string, string>, existing?: Response) {
-  const res = existing ?? (await fetch(url, {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/x-www-form-urlencoded",
-      "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/124.0.0.0 Safari/537.36",
-    },
-    body: new URLSearchParams({ key: config.key, ...params }).toString(),
-    redirect: "manual",
-    signal: AbortSignal.timeout(PROVIDER_TIMEOUT_MS),
-  }));
+  let res: Response;
+  try {
+    res = existing ?? (await fetch(url, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/x-www-form-urlencoded",
+        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/124.0.0.0 Safari/537.36",
+      },
+      body: new URLSearchParams({ key: config.key, ...params }).toString(),
+      redirect: "manual",
+      signal: AbortSignal.timeout(PROVIDER_TIMEOUT_MS),
+    }));
+  } catch (e) {
+    return { ok: false, error: e instanceof Error ? e.message : String(e), unreachable: true };
+  }
   const text = await res.text();
   let parsed: any = null;
   try {
@@ -131,7 +152,7 @@ async function providerFetchAt(url: string, config: { url: string; key: string }
   } catch {
     /* ignore */
   }
-  if (!res.ok) return { ok: false, error: String(parsed?.error || `HTTP ${res.status}`) };
+  if (!res.ok) return { ok: false, error: String(parsed?.error || `HTTP ${res.status}`), unreachable: false };
   return { ok: true, parsed };
 }
 
@@ -142,7 +163,7 @@ async function sendBatch(config: any, order: any, batch: any) {
     link: order.link,
     quantity: String(batch.quantity),
   });
-  if (!main.ok) return { ok: false, error: main.error, providerOrderId: undefined, likes: null };
+  if (!main.ok) return { ok: false, error: main.error, unreachable: !!main.unreachable, providerOrderId: undefined, likes: null };
   const providerOrderId = main.parsed?.order != null ? String(main.parsed.order) : undefined;
 
   let likes = null;
@@ -174,13 +195,13 @@ async function processBatch(b: { owner_code: string; order_id: string; idx: numb
     return;
   }
   const cfg = await getProviderConfig(b.owner_code, order.kind);
-  if (!cfg) return;
+  if (!cfg || cfg.length === 0) return;
   if (order.cancelled) {
     await mark(b.owner_code, b.order_id, b.idx, { state: "cancelled", last_error: "order cancelled" });
     return;
   }
 
-  const bal = numericBalance(cfg.balance);
+  const bal = numericBalance(cfg[0].balance);
   if (bal !== undefined && bal < 0) {
     await mark(b.owner_code, b.order_id, b.idx, { state: "paused", last_error: "insufficient balance" });
     return;
@@ -204,7 +225,29 @@ async function processBatch(b: { owner_code: string; order_id: string; idx: numb
 
   const attempt = verify.attempts || 0;
   try {
-    const result = await sendBatch(cfg, order, verify);
+    // Failover: try each provider candidate in order. Only network/timeout
+    // (unreachable) errors switch to the next candidate; business errors
+    // (invalid key, insufficient balance, disabled service) never fall back.
+    let lastError = "";
+    let bypassed = false;
+    let result: Awaited<ReturnType<typeof sendBatch>> | null = null;
+    for (const candidate of cfg) {
+      const r = await sendBatch(candidate, order, verify);
+      if (r.ok) {
+        result = r;
+        break;
+      }
+      lastError = r.error || "";
+      // Business error (provider responded but rejected) → stop, don't fail over.
+      if (!r.unreachable) {
+        result = r;
+        break;
+      }
+      // Network/unreachable → remember we bypassed, try the backup candidate.
+      bypassed = true;
+    }
+
+    if (!result) result = { ok: false, error: lastError || "all providers unreachable", providerOrderId: undefined, likes: null };
     if (result.providerOrderId) {
       await mark(b.owner_code, b.order_id, b.idx, { provider_order_id: result.providerOrderId });
     }
@@ -228,6 +271,7 @@ async function processBatch(b: { owner_code: string; order_id: string; idx: numb
 
     await mark(b.owner_code, b.order_id, b.idx, { provider_order_id: result.providerOrderId });
     const patch: Record<string, unknown> = { state: "sent", last_error: null };
+    if (bypassed) patch.last_error = "sent via backup provider (primary unreachable)";
     if (result.likes) {
       if (result.likes.ok) {
         patch.likes_state = "sent";
