@@ -45,6 +45,8 @@ const PROFILES = {
   stealth: { minDrop: 6, maxDrop: 12, minGap: 1, maxGap: 4 },
   rand45: { minDrop: 100, maxDrop: 250, minGap: 45, maxGap: 45 },
   mini10: { minDrop: 10, maxDrop: 50, minGap: 1, maxGap: 5 },
+  organic10: { minDrop: 10, maxDrop: 40, minGap: 2, maxGap: 6 },
+  scurve10: { minDrop: 10, maxDrop: 50, minGap: 3, maxGap: 8 },
 };
 
 function isNight(t) {
@@ -425,9 +427,92 @@ function organicSchedule(o) {
   return ticks;
 }
 
+// Organic 10: human-like delivery with small (10–40) unit drops grouped into
+// activity sessions, natural ramp-up/ramp-down, jittered timing and occasional
+// quiet breaks. The total window scales with quantity. Seeded per order.
+function organic10Schedule(o) {
+  const q = o.quantity;
+  const seed = (((typeof o.id === "string" && o.id) ? hashInt(o.id) : 0) ^ ((o.createdAt || 0) >>> 0)) >>> 0;
+  const rnd = mulberry32(seed || 1);
+  const sessions = 3 + Math.floor(rnd() * 4); // 3–6 sessions
+  const ticks = [];
+  let cum = 0;
+  let t = o.createdAt;
+  for (let s = 0; s < sessions; s++) {
+    const ramp = 0.5 + 0.9 * Math.sin((Math.PI * (s + 0.5)) / sessions);
+    const dropsInSession = Math.max(2, Math.round(rnd() * 4));
+    for (let d = 0; d < dropsInSession; d++) {
+      if (cum >= q) break;
+      let amount = Math.round((10 + rnd() * 30) * (0.7 + 0.6 * ramp));
+      amount = Math.max(10, Math.min(40, amount));
+      if (cum + amount > q) amount = q - cum;
+      t += (2 + rnd() * 4) * 60_000;
+      if (o.night === "pause" && isNight(t)) {
+        const dd = new Date(t + IST);
+        dd.setUTCHours(7, 0, 0, 0);
+        let nt = dd.getTime() - IST;
+        if (nt <= t) nt += 86_400_000;
+        t = nt;
+      }
+      cum += amount;
+      ticks.push({ t, amount, likes: Math.round((amount / q) * (o.likes || 0)), cumulative: Math.min(cum, q) });
+    }
+    if (s < sessions - 1 && cum < q) t += (8 + rnd() * 17) * 60_000;
+  }
+  ticks.sort((a, b) => a.t - b.t);
+  if (ticks.length > 0) ticks[ticks.length - 1].cumulative = q;
+  return ticks;
+}
+
+// S-curve 10: classic sigmoid cumulative shape but with tiny 10–50 unit drops.
+function scurve10Schedule(o) {
+  const q = o.quantity;
+  const seed = (((typeof o.id === "string" && o.id) ? hashInt(o.id) : 0) ^ ((o.createdAt || 0) >>> 0)) >>> 0;
+  const rnd = mulberry32(seed || 1);
+  if (q <= 50) {
+    return [{ t: o.createdAt + 60_000, amount: q, likes: o.likes || 0, cumulative: q }];
+  }
+  const n = Math.max(6, Math.min(80, Math.round(q / 25)));
+  const sizes = clampSizes(Array.from({ length: n }, () => 10 + rnd() * 40), q, 10, 50);
+  const frac = (x) => {
+    const raw = (v) => 1 / (1 + Math.exp(-12 * (v - 0.5)));
+    return (raw(x) - raw(0)) / (raw(1) - raw(0));
+  };
+  const dur = Math.max(30 * 60_000, Math.round((q / 100) * 6 * 60_000));
+  const ticks = [];
+  let cum = 0;
+  for (let i = 0; i < n; i++) {
+    const x = (i + 1) / n;
+    let t = o.createdAt + Math.round(frac(x) * dur);
+    if (i > 0) {
+      const prevT = ticks[i - 1].t;
+      if (t < prevT + 3 * 60_000) t = prevT + (3 + rnd() * 5) * 60_000;
+    }
+    if (o.night === "pause" && isNight(t)) {
+      const d = new Date(t + IST);
+      d.setUTCHours(7, 0, 0, 0);
+      let nt = d.getTime() - IST;
+      if (nt <= t) nt += 86_400_000;
+      t = nt;
+    }
+    cum += sizes[i];
+    ticks.push({ t, amount: sizes[i], likes: Math.round((sizes[i] / q) * (o.likes || 0)), cumulative: Math.min(cum, q) });
+  }
+  ticks.sort((a, b) => a.t - b.t);
+  let lastT = o.createdAt;
+  for (const tk of ticks) {
+    if (tk.t < lastT + 3 * 60_000) tk.t = lastT + 3 * 60_000;
+    lastT = tk.t;
+  }
+  if (ticks.length > 0) ticks[ticks.length - 1].cumulative = q;
+  return ticks;
+}
+
 function schedule(o) {
   // S-Curve always keeps its sigmoid shape — manual duration never overrides it.
   if (o.profile === "scurve") return sCurveSchedule(o);
+  if (o.profile === "organic10") return organic10Schedule(o);
+  if (o.profile === "scurve10") return scurve10Schedule(o);
   if (o.autoHuman) return organicSchedule(o);
   if (o.durationMs) return timedSchedule(o);
   if (o.profile === "stealth") return organicSchedule(o);

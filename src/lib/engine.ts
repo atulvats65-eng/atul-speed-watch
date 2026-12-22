@@ -21,7 +21,7 @@ export interface Service {
 // imported from the SMM API). See `store.ts` (`useServices`/`addService`). No
 // hardcoded defaults — only services the user adds are shown.
 
-export type SpeedProfile = "safe" | "normal" | "turbo" | "micro" | "scurve" | "stealth" | "rand45" | "mini10" | "custom";
+export type SpeedProfile = "safe" | "normal" | "turbo" | "micro" | "scurve" | "stealth" | "rand45" | "mini10" | "organic10" | "scurve10" | "custom";
 export type NightMode = "none" | "pause" | "slow";
 
 export interface ProfileParams {
@@ -44,6 +44,10 @@ export const PROFILES: Record<Exclude<SpeedProfile, "custom">, ProfileParams> = 
   rand45: { minDrop: 100, maxDrop: 250, minGap: 45, maxGap: 45, label: "Random 45min" },
   // Mini 10: tiny 10+ unit drops spaced randomly every 1–5 minutes.
   mini10: { minDrop: 10, maxDrop: 50, minGap: 1, maxGap: 5, label: "Mini 10" },
+  // Organic 10: human-like sessions of 10+ unit drops, ramping up/down.
+  organic10: { minDrop: 10, maxDrop: 40, minGap: 2, maxGap: 6, label: "Organic 10" },
+  // S-curve 10: sigmoid shape but tiny 10–50 unit drops (soft curve).
+  scurve10: { minDrop: 10, maxDrop: 50, minGap: 3, maxGap: 8, label: "S-Curve 10" },
 };
 
 export interface Order {
@@ -262,6 +266,108 @@ function clampSizes(raw: number[], q: number, min: number, max: number): number[
     if (!moved) break;
   }
   return sizes;
+}
+
+// Organic 10: human-like delivery with small (10–40) unit drops grouped into
+// activity sessions, natural ramp-up/ramp-down, jittered timing and occasional
+// quiet breaks. The total window scales with quantity (views ke hisaab se time
+// dikhta hai), and the exact pattern is seeded per order so it is stable across
+// refreshes.
+function organic10Schedule(o: Order): Tick[] {
+  const q = o.quantity;
+  const seed = (hashInt(o.id || "") ^ ((o.createdAt || 0) >>> 0)) >>> 0;
+  const rnd = mulberry32(seed || 1);
+
+  // Delivery window grows with quantity (~3.5 min per 100 views, 20 min floor).
+  const dur = Math.max(20 * 60_000, Math.round((q / 100) * 3.5 * 60_000));
+  const sessions = 3 + Math.floor(rnd() * 4); // 3–6 sessions
+  const baseAmt = q / sessions;
+  const ticks: Tick[] = [];
+  let cum = 0;
+  let t = o.createdAt;
+
+  for (let s = 0; s < sessions; s++) {
+    // Ramp: early small, mid peak, late taper.
+    const ramp = 0.5 + 0.9 * Math.sin((Math.PI * (s + 0.5)) / sessions);
+    // A session = a few drops 2–6 min apart.
+    const dropsInSession = Math.max(2, Math.round(rnd() * 4));
+    for (let d = 0; d < dropsInSession; d++) {
+      if (cum >= q) break;
+      let amount = Math.round((10 + rnd() * 30) * (0.7 + 0.6 * ramp));
+      amount = Math.max(10, Math.min(40, amount));
+      if (cum + amount > q) amount = q - cum;
+      const gap = d === 0 ? (2 + rnd() * 4) * 60_000 : (2 + rnd() * 4) * 60_000;
+      t += gap;
+      // Night pause support.
+      if (o.night === "pause" && isNight(t)) {
+        const dd = new Date(t + IST);
+        dd.setUTCHours(7, 0, 0, 0);
+        let nt = dd.getTime() - IST;
+        if (nt <= t) nt += 86_400_000;
+        t = nt;
+      }
+      cum += amount;
+      ticks.push({ t, amount, likes: Math.round((amount / q) * o.likes), cumulative: Math.min(cum, q) });
+    }
+    // Longer quiet break between sessions (8–25 min).
+    if (s < sessions - 1 && cum < q) t += (8 + rnd() * 17) * 60_000;
+  }
+
+  ticks.sort((a, b) => a.t - b.t);
+  if (ticks.length > 0) ticks[ticks.length - 1]!.cumulative = q;
+  return ticks;
+}
+
+// S-curve 10: classic sigmoid cumulative shape but with tiny 10–50 unit drops.
+function scurve10Schedule(o: Order): Tick[] {
+  const q = o.quantity;
+  const seed = (hashInt(o.id || "") ^ ((o.createdAt || 0) >>> 0)) >>> 0;
+  const rnd = mulberry32(seed || 1);
+  if (q <= 50) {
+    return [{ t: o.createdAt + 60_000, amount: q, likes: o.likes, cumulative: q }];
+  }
+  const n = Math.max(6, Math.min(80, Math.round(q / 25)));
+  const sizes = clampSizes(
+    Array.from({ length: n }, () => 10 + rnd() * 40),
+    q,
+    10,
+    50
+  );
+  const frac = (x: number) => {
+    const raw = (v: number) => 1 / (1 + Math.exp(-12 * (v - 0.5)));
+    return (raw(x) - raw(0)) / (raw(1) - raw(0));
+  };
+  const dur = Math.max(30 * 60_000, Math.round((q / 100) * 6 * 60_000));
+  const ticks: Tick[] = [];
+  let cum = 0;
+  for (let i = 0; i < n; i++) {
+    const x = (i + 1) / n;
+    let t = o.createdAt + Math.round(frac(x) * dur);
+    if (i > 0) {
+      const prevT = ticks[i - 1]!.t;
+      if (t < prevT + 3 * 60_000) t = prevT + (3 + rnd() * 5) * 60_000;
+    }
+    if (o.night === "pause" && isNight(t)) {
+      const d = new Date(t + IST);
+      d.setUTCHours(7, 0, 0, 0);
+      let nt = d.getTime() - IST;
+      if (nt <= t) nt += 86_400_000;
+      t = nt;
+    }
+    cum += sizes[i]!;
+    ticks.push({ t, amount: sizes[i]!, likes: Math.round((sizes[i]! / q) * o.likes), cumulative: Math.min(cum, q) });
+  }
+  ticks.sort((a, b) => a.t - b.t);
+  // Enforce a minimum 3-minute gap (including after the first drop) so the
+  // sigmoid's steep middle never lands two batches together and the first one
+  // doesn't hit at t=0.
+  let lastT = o.createdAt;
+  for (const tk of ticks) {
+    if (tk.t < lastT + 3 * 60_000) tk.t = lastT + 3 * 60_000;
+    lastT = tk.t;
+  }
+  if (ticks.length > 0) ticks[ticks.length - 1]!.cumulative = q;
+  return ticks;
 }
 
 const STEALTH_PER_1000 = 20 * 60_000; // ~20 min per 1000 units (2x faster)
@@ -509,6 +615,8 @@ function humanAutoSchedule(o: Order): Tick[] {
 export function schedule(o: Order): Tick[] {
   // S-Curve always keeps its sigmoid shape — manual duration never overrides it.
   if (o.profile === "scurve") return sCurveSchedule(o);
+  if (o.profile === "organic10") return organic10Schedule(o);
+  if (o.profile === "scurve10") return scurve10Schedule(o);
   if (o.autoHuman) return humanAutoSchedule(o);
   if (o.durationMs) return timedSchedule(o);
   if (o.profile === "stealth") return stealthSchedule(o);
