@@ -1,9 +1,18 @@
 import { useState } from "react";
 import { saveApiCfg, saveApiServices, useApiCfg, useApiServices } from "../lib/store";
 import type { ApiService } from "../lib/store";
+import type { ServiceKind } from "../lib/engine";
 import { providerCall, guessKind, parseBalance } from "../lib/smmClient";
 import { Button, Card, Field, Input } from "./ui";
 import { toast } from "./Toast";
+
+const KINDS: ServiceKind[] = ["views", "likes", "followers", "comments"];
+const KIND_LABEL: Record<ServiceKind, string> = {
+  views: "Views",
+  likes: "Likes",
+  followers: "Followers",
+  comments: "Comments",
+};
 
 export default function SettingsSmm() {
   const saved = useApiCfg();
@@ -15,6 +24,11 @@ export default function SettingsSmm() {
   const [likesSvc, setLikesSvc] = useState(saved.likesServiceId ?? "");
   const [busy, setBusy] = useState(false);
   const [balance, setBalance] = useState<string | null>(null);
+  const [kindInputs, setKindInputs] = useState<Record<ServiceKind, { url: string; key: string }>>(() => {
+    const m = {} as Record<ServiceKind, { url: string; key: string }>;
+    for (const k of KINDS) m[k] = saved.providers?.[k] || { url: "", key: "" };
+    return m;
+  });
 
   const persist = (withBackup = true) => {
     const u = url.trim();
@@ -22,12 +36,22 @@ export default function SettingsSmm() {
       toast("API URL daaliye (https://…).", "error");
       return false;
     }
+    const providers = {} as Partial<Record<ServiceKind, { url: string; key: string }>>;
+    let hasProvider = false;
+    for (const k of KINDS) {
+      const p = kindInputs[k];
+      if (p.url.trim() && p.key.trim()) {
+        providers[k] = { url: p.url.trim(), key: p.key.trim() };
+        hasProvider = true;
+      }
+    }
     saveApiCfg({
       url: u,
       key: key.trim(),
       backupUrl: withBackup ? backupUrl.trim() : "",
       backupKey: withBackup ? backupKey.trim() : "",
       likesServiceId: likesSvc.trim() || undefined,
+      providers: hasProvider ? providers : undefined,
     });
     toast("API config save ho gayi.");
     return true;
@@ -136,6 +160,37 @@ export default function SettingsSmm() {
               Isse set karo to New Order me Bonus likes use ho sakta hai (provider mode me).
             </p>
           </Field>
+        </div>
+
+        <div className="rounded-xl border border-slate-200 p-4">
+          <h3 className="mb-1 text-sm font-semibold text-slate-800">Per-kind providers (optional)</h3>
+          <p className="mb-3 text-xs text-slate-500">
+            Har service kind (views / likes / followers / comments) ka apna SMM provider ho sakta hai.
+            Agar kisi kind ka apna provider yahan save hai, to us type ke orders usi provider se jayenge
+            (main provider ki jagah). Khali chhodo to main provider use hoga.
+          </p>
+          <div className="space-y-3">
+            {KINDS.map((k) => (
+              <div key={k} className="grid gap-3 sm:grid-cols-[130px_1fr_1fr]">
+                <div className="flex items-center font-medium text-slate-700">{KIND_LABEL[k]}</div>
+                <Input
+                  placeholder="https://provider.com/api/v2"
+                  value={kindInputs[k].url}
+                  onChange={(e) =>
+                    setKindInputs((m) => ({ ...m, [k]: { ...m[k], url: e.target.value } }))
+                  }
+                />
+                <Input
+                  type="password"
+                  placeholder="API key"
+                  value={kindInputs[k].key}
+                  onChange={(e) =>
+                    setKindInputs((m) => ({ ...m, [k]: { ...m[k], key: e.target.value } }))
+                  }
+                />
+              </div>
+            ))}
+          </div>
         </div>
 
         <div className="flex flex-wrap items-center gap-3">

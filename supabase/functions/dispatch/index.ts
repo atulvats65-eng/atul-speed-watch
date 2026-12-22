@@ -41,25 +41,35 @@ async function assertSafeUrl(url: string, allowedHosts: string[]) {
   for (const ip of addrs) if (isPrivate(ip)) throw new Error("private ip");
 }
 
-async function getProviderConfig(ownerCode: string) {
+async function getProviderConfig(ownerCode: string, kind?: string) {
   // Per-user config first (each user can save their own SMM key under their
   // owner_code), then fall back to the shared global row so admin orders still
   // use the global provider key. Only select columns that exist.
   const { data: own } = await sb
     .from("api_configs")
-    .select("url, key")
+    .select("url, key, providers")
     .eq("owner_code", ownerCode)
     .maybeSingle();
   if (own?.key) {
-    return { url: own.url, key: own.key, likesServiceId: undefined, balance: undefined };
+    return pickProvider(own, kind);
   }
   const { data: g } = await sb
     .from("api_configs")
-    .select("url, key")
+    .select("url, key, providers")
     .eq("owner_code", "global")
     .maybeSingle();
   if (!g || !g.key) return null;
-  return { url: g.url, key: g.key, likesServiceId: undefined, balance: undefined };
+  return pickProvider(g, kind);
+}
+
+// If the order's kind has its own provider configured (providers[kind]), use
+// that; otherwise fall back to the main url/key.
+function pickProvider(cfg: any, kind?: string) {
+  const override = kind && cfg.providers && cfg.providers[kind];
+  if (override && override.key) {
+    return { url: override.url, key: override.key, likesServiceId: undefined, balance: undefined };
+  }
+  return { url: cfg.url, key: cfg.key, likesServiceId: undefined, balance: undefined };
 }
 
 async function getOrderData(ownerCode: string, orderId: string) {
@@ -158,14 +168,13 @@ async function mark(ownerCode: string, orderId: string, idx: number, patch: Reco
 }
 
 async function processBatch(b: { owner_code: string; order_id: string; idx: number }) {
-  const cfg = await getProviderConfig(b.owner_code);
-  if (!cfg) return;
-
   const order = await getOrderData(b.owner_code, b.order_id);
   if (!order) {
     await mark(b.owner_code, b.order_id, b.idx, { state: "failed", last_error: "order missing" });
     return;
   }
+  const cfg = await getProviderConfig(b.owner_code, order.kind);
+  if (!cfg) return;
   if (order.cancelled) {
     await mark(b.owner_code, b.order_id, b.idx, { state: "cancelled", last_error: "order cancelled" });
     return;

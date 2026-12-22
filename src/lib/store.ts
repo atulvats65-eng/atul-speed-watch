@@ -119,6 +119,10 @@ export interface ApiCfg {
   /** Provider service id for bonus likes (R1). If unset, bonus-likes are
    *  disabled because there is no likes service to send them to. */
   likesServiceId?: string;
+  /** Optional per-kind provider overrides. Each service kind can have its own
+   *  SMM provider (url+key). When an order's kind has a provider here, the
+   *  dispatcher uses that provider instead of the main one. */
+  providers?: Partial<Record<ServiceKind, { url: string; key: string }>>;
 }
 
 const K_API_CFG_BASE = "atul_api_cfg";

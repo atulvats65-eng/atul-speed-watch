@@ -270,6 +270,7 @@ export function cloudWriteApiCfg(cfg: ApiCfg) {
       key: cfg.key,
       backup_url: cfg.backupUrl,
       backup_key: cfg.backupKey,
+      providers: cfg.providers || {},
       updated_at: iso(),
     },
     { onConflict: "owner_code" },
@@ -282,7 +283,7 @@ export function cloudWatchApiCfg(cb: (cfg: ApiCfg) => void) {
   if (!sb || !isSupabaseReady() || !owner) return () => {};
   const load = () => {
     sb.from("api_configs")
-      .select("url, key, backup_url, backup_key")
+      .select("url, key, backup_url, backup_key, providers")
       .eq("owner_code", owner)
       .maybeSingle()
       .then(({ data }) => {
@@ -292,6 +293,7 @@ export function cloudWatchApiCfg(cb: (cfg: ApiCfg) => void) {
           key: data.key || "",
           backupUrl: data.backup_url || "",
           backupKey: data.backup_key || "",
+          providers: data.providers || {},
         });
       });
   };
