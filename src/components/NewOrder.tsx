@@ -262,6 +262,7 @@ export default function NewOrder({ onDone }: { onDone: () => void }) {
               <option value="scurve">S-Curve</option>
               <option value="stealth">Stealth (Human-like)</option>
               <option value="rand45">Random 45min (100–250)</option>
+              <option value="mini10">Mini 10 (10+ / 1–5min)</option>
               <option value="custom">Custom</option>
             </Select>
           </Field>
