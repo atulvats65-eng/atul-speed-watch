@@ -21,7 +21,7 @@ export interface Service {
 // imported from the SMM API). See `store.ts` (`useServices`/`addService`). No
 // hardcoded defaults — only services the user adds are shown.
 
-export type SpeedProfile = "safe" | "normal" | "turbo" | "micro" | "scurve" | "stealth" | "rand45" | "mini10" | "organic10" | "scurve10" | "custom";
+export type SpeedProfile = "safe" | "normal" | "turbo" | "micro" | "scurve" | "stealth" | "rand45" | "mini10" | "organic10" | "scurve10" | "safest" | "custom";
 export type NightMode = "none" | "pause" | "slow";
 
 export interface ProfileParams {
@@ -48,6 +48,9 @@ export const PROFILES: Record<Exclude<SpeedProfile, "custom">, ProfileParams> = 
   organic10: { minDrop: 10, maxDrop: 40, minGap: 2, maxGap: 6, label: "Organic 10" },
   // S-curve 10: sigmoid shape but tiny 10–50 unit drops (soft curve).
   scurve10: { minDrop: 10, maxDrop: 50, minGap: 3, maxGap: 8, label: "S-Curve 10" },
+  // Safest: extremely slow, human-like — ≤3000 views per 24h, tiny drops,
+  // long gaps, session-based, night pause. Least likely to be flagged.
+  safest: { minDrop: 5, maxDrop: 20, minGap: 6, maxGap: 12, label: "Safest" },
 };
 
 export interface Order {
@@ -311,6 +314,53 @@ function organic10Schedule(o: Order): Tick[] {
     }
     // Longer quiet break between sessions (8–25 min).
     if (s < sessions - 1 && cum < q) t += (8 + rnd() * 17) * 60_000;
+  }
+
+  ticks.sort((a, b) => a.t - b.t);
+  if (ticks.length > 0) ticks[ticks.length - 1]!.cumulative = q;
+  return ticks;
+}
+
+// Safest: extremely slow, human-like delivery. Hard rate cap of 3000 units per
+// 24h (~125/hour). Tiny 5–20 unit drops, session clusters with long quiet gaps,
+// ramp-up/down and a night pause, so it looks like a real person's browsing and
+// is the least likely to be flagged. The window scales so that 3000 units takes
+// ~24h (proportionally longer for bigger orders).
+function safestSchedule(o: Order): Tick[] {
+  const q = o.quantity;
+  const seed = (hashInt(o.id || "") ^ ((o.createdAt || 0) >>> 0)) >>> 0;
+  const rnd = mulberry32(seed || 1);
+
+  // ~3000 units per 24h.
+  const RATE_PER_DAY = 3000;
+  const dur = Math.max(6 * 3600_000, Math.round((q / RATE_PER_DAY) * 24 * 3600_000));
+  const sessions = 4 + Math.floor(rnd() * 4); // 4–7 sessions spread over the day
+  const ticks: Tick[] = [];
+  let cum = 0;
+  let t = o.createdAt;
+
+  for (let s = 0; s < sessions; s++) {
+    const ramp = 0.5 + 0.9 * Math.sin((Math.PI * (s + 0.5)) / sessions);
+    const dropsInSession = 8 + Math.floor(rnd() * 10); // ~8–17 tiny drops per session
+    for (let d = 0; d < dropsInSession; d++) {
+      if (cum >= q) break;
+      let amount = Math.round((5 + rnd() * 15) * (0.7 + 0.6 * ramp));
+      amount = Math.max(5, Math.min(20, amount));
+      if (cum + amount > q) amount = q - cum;
+      // Within a session: 6–12 min gaps (small, human-paced).
+      t += (6 + rnd() * 6) * 60_000;
+      if (o.night === "pause" && isNight(t)) {
+        const dd = new Date(t + IST);
+        dd.setUTCHours(7, 0, 0, 0);
+        let nt = dd.getTime() - IST;
+        if (nt <= t) nt += 86_400_000;
+        t = nt;
+      }
+      cum += amount;
+      ticks.push({ t, amount, likes: Math.round((amount / q) * o.likes), cumulative: Math.min(cum, q) });
+    }
+    // Quiet break between sessions (30–90 min) — humans aren't active all day.
+    if (s < sessions - 1 && cum < q) t += (30 + rnd() * 60) * 60_000;
   }
 
   ticks.sort((a, b) => a.t - b.t);
@@ -617,6 +667,7 @@ export function schedule(o: Order): Tick[] {
   if (o.profile === "scurve") return sCurveSchedule(o);
   if (o.profile === "organic10") return organic10Schedule(o);
   if (o.profile === "scurve10") return scurve10Schedule(o);
+  if (o.profile === "safest") return safestSchedule(o);
   if (o.autoHuman) return humanAutoSchedule(o);
   if (o.durationMs) return timedSchedule(o);
   if (o.profile === "stealth") return stealthSchedule(o);

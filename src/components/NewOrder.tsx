@@ -285,6 +285,7 @@ export default function NewOrder({ onDone }: { onDone: () => void }) {
               <option value="mini10">Mini 10 (10+ / 1–5min)</option>
               <option value="organic10">Organic 10 (human-like)</option>
               <option value="scurve10">S-Curve 10 (soft)</option>
+              <option value="safest">Safest (3000/day, slow)</option>
               <option value="custom">Custom</option>
             </Select>
           </Field>

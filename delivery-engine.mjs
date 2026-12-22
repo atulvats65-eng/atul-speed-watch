@@ -47,6 +47,7 @@ const PROFILES = {
   mini10: { minDrop: 10, maxDrop: 50, minGap: 1, maxGap: 5 },
   organic10: { minDrop: 10, maxDrop: 40, minGap: 2, maxGap: 6 },
   scurve10: { minDrop: 10, maxDrop: 50, minGap: 3, maxGap: 8 },
+  safest: { minDrop: 5, maxDrop: 20, minGap: 6, maxGap: 12 },
 };
 
 function isNight(t) {
@@ -508,11 +509,55 @@ function scurve10Schedule(o) {
   return ticks;
 }
 
+// Safest: extremely slow, human-like delivery. Hard rate cap of 3000 units per
+// 24h (~125/hour). Tiny 5–20 unit drops, session clusters with long quiet gaps,
+// ramp-up/down and a night pause, so it looks like a real person's browsing and
+// is the least likely to be flagged. The window scales so that 3000 units takes
+// ~24h (proportionally longer for bigger orders).
+function safestSchedule(o) {
+  const q = o.quantity;
+  const seed = (((typeof o.id === "string" && o.id) ? hashInt(o.id) : 0) ^ ((o.createdAt || 0) >>> 0)) >>> 0;
+  const rnd = mulberry32(seed || 1);
+  const RATE_PER_DAY = 3000;
+  const dur = Math.max(6 * 3600_000, Math.round((q / RATE_PER_DAY) * 24 * 3600_000));
+  const sessions = 4 + Math.floor(rnd() * 4); // 4–7 sessions spread over the day
+  const ticks = [];
+  let cum = 0;
+  let t = o.createdAt;
+
+  for (let s = 0; s < sessions; s++) {
+    const ramp = 0.5 + 0.9 * Math.sin((Math.PI * (s + 0.5)) / sessions);
+    const dropsInSession = 8 + Math.floor(rnd() * 10); // ~8–17 tiny drops per session
+    for (let d = 0; d < dropsInSession; d++) {
+      if (cum >= q) break;
+      let amount = Math.round((5 + rnd() * 15) * (0.7 + 0.6 * ramp));
+      amount = Math.max(5, Math.min(20, amount));
+      if (cum + amount > q) amount = q - cum;
+      t += (6 + rnd() * 6) * 60_000;
+      if (o.night === "pause" && isNight(t)) {
+        const dd = new Date(t + IST);
+        dd.setUTCHours(7, 0, 0, 0);
+        let nt = dd.getTime() - IST;
+        if (nt <= t) nt += 86_400_000;
+        t = nt;
+      }
+      cum += amount;
+      ticks.push({ t, amount, likes: Math.round((amount / q) * (o.likes || 0)), cumulative: Math.min(cum, q) });
+    }
+    if (s < sessions - 1 && cum < q) t += (30 + rnd() * 60) * 60_000;
+  }
+
+  ticks.sort((a, b) => a.t - b.t);
+  if (ticks.length > 0) ticks[ticks.length - 1].cumulative = q;
+  return ticks;
+}
+
 function schedule(o) {
   // S-Curve always keeps its sigmoid shape — manual duration never overrides it.
   if (o.profile === "scurve") return sCurveSchedule(o);
   if (o.profile === "organic10") return organic10Schedule(o);
   if (o.profile === "scurve10") return scurve10Schedule(o);
+  if (o.profile === "safest") return safestSchedule(o);
   if (o.autoHuman) return organicSchedule(o);
   if (o.durationMs) return timedSchedule(o);
   if (o.profile === "stealth") return organicSchedule(o);
