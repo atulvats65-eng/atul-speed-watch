@@ -263,18 +263,23 @@ export function cloudWriteApiCfg(cfg: ApiCfg) {
   if (!sb || !isSupabaseReady()) return;
   // Shared provider config: one row (owner_code='global') so the dispatcher can
   // always find it regardless of which access key placed the order.
-  void sb.from("api_configs").upsert(
-    {
-      owner_code: "global",
-      url: cfg.url,
-      key: cfg.key,
-      backup_url: cfg.backupUrl,
-      backup_key: cfg.backupKey,
-      providers: cfg.providers || {},
-      updated_at: iso(),
-    },
-    { onConflict: "owner_code" },
-  );
+  sb.from("api_configs")
+    .upsert(
+      {
+        owner_code: "global",
+        url: cfg.url,
+        key: cfg.key,
+        backup_url: cfg.backupUrl,
+        backup_key: cfg.backupKey,
+        providers: cfg.providers || {},
+        updated_at: iso(),
+      },
+      { onConflict: "owner_code", ignoreDuplicates: false },
+    )
+    .then(() => {})
+    .then(undefined, (e: unknown) => {
+      console.error("cloudWriteApiCfg upsert failed", e instanceof Error ? e.message : String(e));
+    });
 }
 
 export function cloudWatchApiCfg(cb: (cfg: ApiCfg) => void) {
