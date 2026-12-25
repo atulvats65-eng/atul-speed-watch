@@ -273,35 +273,32 @@ function clampSizes(raw: number[], q: number, min: number, max: number): number[
 
 // Organic 10: human-like delivery with small (10–40) unit drops grouped into
 // activity sessions, natural ramp-up/ramp-down, jittered timing and occasional
-// quiet breaks. The total window scales with quantity (views ke hisaab se time
-// dikhta hai), and the exact pattern is seeded per order so it is stable across
-// refreshes.
+// quiet breaks. Drops are guaranteed to sum exactly to q (each ≥10), so batches
+// keep the same sizes when passed through mergeToMin.
 function organic10Schedule(o: Order): Tick[] {
   const q = o.quantity;
   const seed = (hashInt(o.id || "") ^ ((o.createdAt || 0) >>> 0)) >>> 0;
   const rnd = mulberry32(seed || 1);
 
-  // Delivery window grows with quantity (~3.5 min per 100 views, 20 min floor).
-  const dur = Math.max(20 * 60_000, Math.round((q / 100) * 3.5 * 60_000));
   const sessions = 3 + Math.floor(rnd() * 4); // 3–6 sessions
-  const baseAmt = q / sessions;
+  // Determine how many drops to emit (roughly q/20, at least sessions).
+  const targetDrops = Math.max(sessions * 3, Math.round(q / 20));
+  // Random sizes in [10,40], then clamped so sum === q.
+  const raw = Array.from({ length: targetDrops }, () => 10 + rnd() * 30);
+  const sizes = clampSizes(raw, q, 10, 40);
+
   const ticks: Tick[] = [];
   let cum = 0;
   let t = o.createdAt;
-
+  let si = 0;
   for (let s = 0; s < sessions; s++) {
-    // Ramp: early small, mid peak, late taper.
     const ramp = 0.5 + 0.9 * Math.sin((Math.PI * (s + 0.5)) / sessions);
-    // A session = a few drops 2–6 min apart.
-    const dropsInSession = Math.max(2, Math.round(rnd() * 4));
+    const dropsInSession = Math.max(2, Math.round(rnd() * 4) + 1);
     for (let d = 0; d < dropsInSession; d++) {
-      if (cum >= q) break;
-      let amount = Math.round((10 + rnd() * 30) * (0.7 + 0.6 * ramp));
-      amount = Math.max(10, Math.min(40, amount));
-      if (cum + amount > q) amount = q - cum;
-      const gap = d === 0 ? (2 + rnd() * 4) * 60_000 : (2 + rnd() * 4) * 60_000;
-      t += gap;
-      // Night pause support.
+      if (si >= sizes.length || cum >= q) break;
+      const amount = sizes[si]!;
+      si++;
+      t += (2 + rnd() * 4) * 60_000;
       if (o.night === "pause" && isNight(t)) {
         const dd = new Date(t + IST);
         dd.setUTCHours(7, 0, 0, 0);
@@ -312,8 +309,16 @@ function organic10Schedule(o: Order): Tick[] {
       cum += amount;
       ticks.push({ t, amount, likes: Math.round((amount / q) * o.likes), cumulative: Math.min(cum, q) });
     }
-    // Longer quiet break between sessions (8–25 min).
     if (s < sessions - 1 && cum < q) t += (8 + rnd() * 17) * 60_000;
+  }
+
+  // If any drops remain (more sessions needed), append them at the end.
+  while (si < sizes.length && cum < q) {
+    const amount = sizes[si]!;
+    si++;
+    t += (2 + rnd() * 4) * 60_000;
+    cum += amount;
+    ticks.push({ t, amount, likes: Math.round((amount / q) * o.likes), cumulative: Math.min(cum, q) });
   }
 
   ticks.sort((a, b) => a.t - b.t);
@@ -765,7 +770,7 @@ export const BATCH_MAX_QTY = 250;
 // carried forward; the last batch absorbs leftover if it stays <= max. The sum
 // of batch quantities always equals the sum of the input tick amounts.
 export function mergeToMin(ticks: Tick[], min: number): Batch[] {
-  const floor = Math.max(BATCH_MIN_QTY, Math.floor(min || 0));
+  const floor = Math.max(1, Math.floor(min || 1));
   const batches: Batch[] = [];
   let acc = 0;
   let accLikes = 0;

@@ -325,15 +325,11 @@ Deno.serve(async (req) => {
   }
 
   let processed = 0;
-  const processedOrders = new Set<string>();
   for (const b of due) {
-    // Only send ONE batch per order per invocation, so many due batches from the
-    // same order never all fire at once — each goes out on its own scheduled tick
-    // (next invocation picks up the next one). This keeps the schedule honest.
-    const key = b.owner_code + "|" + b.order_id;
-    if (processedOrders.has(key)) continue;
+    // Drip-feed: every scheduled batch is sent at its own time, independent of
+    // the others. If batch 1 is still pending/processing, batch 2 still goes
+    // out when it becomes due — each batch is its own provider order.
     await processBatch(b);
-    processedOrders.add(key);
     processed++;
     if (PROVIDER_DELAY_MS > 0) await new Promise((r) => setTimeout(r, PROVIDER_DELAY_MS));
   }
