@@ -317,6 +317,7 @@ Deno.serve(async (req) => {
     .eq("state", "scheduled")
     .lte("t", new Date().toISOString())
     .lte("next_attempt_at", new Date().toISOString())
+    .order("t", { ascending: true })
     .limit(BATCH_LIMIT);
 
   if (!due || due.length === 0) {
@@ -324,8 +325,15 @@ Deno.serve(async (req) => {
   }
 
   let processed = 0;
+  const processedOrders = new Set<string>();
   for (const b of due) {
+    // Only send ONE batch per order per invocation, so many due batches from the
+    // same order never all fire at once — each goes out on its own scheduled tick
+    // (next invocation picks up the next one). This keeps the schedule honest.
+    const key = b.owner_code + "|" + b.order_id;
+    if (processedOrders.has(key)) continue;
     await processBatch(b);
+    processedOrders.add(key);
     processed++;
     if (PROVIDER_DELAY_MS > 0) await new Promise((r) => setTimeout(r, PROVIDER_DELAY_MS));
   }
