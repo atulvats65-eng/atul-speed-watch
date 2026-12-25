@@ -732,6 +732,9 @@ export function schedule(o: Order): Tick[] {
     let drop = Math.min(MAX_DROP, Math.max(1, Math.round(amount * nightSlow)));
     if (o.profile === "normal") drop = Math.min(170, Math.max(100, drop));
     if (o.profile === "turbo") drop = Math.max(100, drop);
+    // Clamp the final drop so we never overshoot q (keeps sum exactly = q).
+    if (cumulative + drop > o.quantity) drop = o.quantity - cumulative;
+    if (drop <= 0) break;
     cumulative += drop;
     ticks.push({
       t,

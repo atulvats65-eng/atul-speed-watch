@@ -186,7 +186,11 @@ export default function NewOrder({ onDone }: { onDone: () => void }) {
       order.providerServiceId = kindProviderServiceId || service.svcId || service.id;
       if (likesEnabled) order.likesServiceId = apiCfg.likesServiceId;
       const ticks = schedule(order);
-      order.batches = mergeToMin(ticks, service.min);
+      // Send exactly what the schedule builds (and what the preview shows). Use
+      // a 10-unit floor so small-drop profiles (Safest/Organic10/Mini10/etc.)
+      // keep their small batches instead of being merged up to the service min
+      // (e.g. 100). Only drops below 10 are merged to respect provider minimums.
+      order.batches = mergeToMin(ticks, 10);
       const ownerCode = session?.key ?? "";
       void cloudWriteBatches(order.id, ownerCode, order.batches);
       toast(`${order.batches.length} batches scheduled — dispatcher bhejega.`);
