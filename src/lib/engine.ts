@@ -271,6 +271,33 @@ function clampSizes(raw: number[], q: number, min: number, max: number): number[
   return sizes;
 }
 
+// Distribute likes across ticks so they sum exactly to `totalLikes`, using the
+// largest-remainder method (proportional to each tick's views). This avoids the
+// rounding-to-zero problem when likes are small relative to quantity. Ticks are
+// returned unchanged except their `likes` field.
+function distributeLikes(ticks: Tick[], totalLikes: number): Tick[] {
+  if (ticks.length === 0) return ticks;
+  if (totalLikes <= 0) {
+    return ticks.map((t) => ({ ...t, likes: 0 }));
+  }
+  const totalViews = ticks.reduce((a, t) => a + t.amount, 0) || 1;
+  // Exact proportional target per tick.
+  const exact = ticks.map((t) => (t.amount / totalViews) * totalLikes);
+  // Floor, then distribute the leftover by largest fractional remainder.
+  const base = exact.map((v) => Math.floor(v));
+  let rem = totalLikes - base.reduce((a, b) => a + b, 0);
+  if (rem > 0) {
+    const order = exact
+      .map((v, i) => ({ i, frac: v - Math.floor(v) }))
+      .sort((a, b) => b.frac - a.frac);
+    for (let k = 0; k < rem; k++) {
+      base[order[k % order.length]!.i]!++;
+    }
+  }
+  return ticks.map((t, i) => ({ ...t, likes: base[i]! }));
+}
+
+
 // Organic 10: human-like delivery with small (10–40) unit drops grouped into
 // activity sessions, natural ramp-up/ramp-down, jittered timing and occasional
 // quiet breaks. Drops are guaranteed to sum exactly to q (each ≥10), so batches
@@ -336,23 +363,22 @@ function safestSchedule(o: Order): Tick[] {
   const seed = (hashInt(o.id || "") ^ ((o.createdAt || 0) >>> 0)) >>> 0;
   const rnd = mulberry32(seed || 1);
 
-  // ~3000 units per 24h.
-  const RATE_PER_DAY = 3000;
-  const dur = Math.max(6 * 3600_000, Math.round((q / RATE_PER_DAY) * 24 * 3600_000));
-  const sessions = 4 + Math.floor(rnd() * 4); // 4–7 sessions spread over the day
+  const sessions = 4 + Math.floor(rnd() * 4); // 4–7 sessions
+  const targetDrops = Math.max(sessions * 3, Math.round(q / 15));
+  const raw = Array.from({ length: targetDrops }, () => 5 + rnd() * 15);
+  const sizes = clampSizes(raw, q, 5, 20);
+
   const ticks: Tick[] = [];
   let cum = 0;
   let t = o.createdAt;
-
+  let si = 0;
   for (let s = 0; s < sessions; s++) {
     const ramp = 0.5 + 0.9 * Math.sin((Math.PI * (s + 0.5)) / sessions);
-    const dropsInSession = 8 + Math.floor(rnd() * 10); // ~8–17 tiny drops per session
+    const dropsInSession = 8 + Math.floor(rnd() * 10);
     for (let d = 0; d < dropsInSession; d++) {
-      if (cum >= q) break;
-      let amount = Math.round((5 + rnd() * 15) * (0.7 + 0.6 * ramp));
-      amount = Math.max(5, Math.min(20, amount));
-      if (cum + amount > q) amount = q - cum;
-      // Within a session: 6–12 min gaps (small, human-paced).
+      if (si >= sizes.length || cum >= q) break;
+      const amount = sizes[si]!;
+      si++;
       t += (6 + rnd() * 6) * 60_000;
       if (o.night === "pause" && isNight(t)) {
         const dd = new Date(t + IST);
@@ -364,14 +390,20 @@ function safestSchedule(o: Order): Tick[] {
       cum += amount;
       ticks.push({ t, amount, likes: Math.round((amount / q) * o.likes), cumulative: Math.min(cum, q) });
     }
-    // Quiet break between sessions (30–90 min) — humans aren't active all day.
     if (s < sessions - 1 && cum < q) t += (30 + rnd() * 60) * 60_000;
   }
-
+  while (si < sizes.length && cum < q) {
+    const amount = sizes[si]!;
+    si++;
+    t += (6 + rnd() * 6) * 60_000;
+    cum += amount;
+    ticks.push({ t, amount, likes: Math.round((amount / q) * o.likes), cumulative: Math.min(cum, q) });
+  }
   ticks.sort((a, b) => a.t - b.t);
   if (ticks.length > 0) ticks[ticks.length - 1]!.cumulative = q;
   return ticks;
 }
+
 
 // S-curve 10: classic sigmoid cumulative shape but with tiny 10–50 unit drops.
 function scurve10Schedule(o: Order): Tick[] {
@@ -668,6 +700,13 @@ function humanAutoSchedule(o: Order): Tick[] {
 }
 
 export function schedule(o: Order): Tick[] {
+  const ticks = scheduleRaw(o);
+  // Redistribute likes so they sum exactly to order.likes (no rounding zeros),
+  // proportional to each batch's share of the total views.
+  return distributeLikes(ticks, o.likes || 0);
+}
+
+function scheduleRaw(o: Order): Tick[] {
   // S-Curve always keeps its sigmoid shape — manual duration never overrides it.
   if (o.profile === "scurve") return sCurveSchedule(o);
   if (o.profile === "organic10") return organic10Schedule(o);
