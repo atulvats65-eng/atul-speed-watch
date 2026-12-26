@@ -82,6 +82,32 @@ function pickProvider(cfg: any, kind?: string) {
   return candidates;
 }
 
+// Figure out which provider should be used for the bonus-likes of an order.
+// Bonus likes are a separate kind ("likes"), so they use providers.likes when
+// configured, otherwise the order's own provider, otherwise the global provider.
+async function getLikesConfig(ownerCode: string, orderKind?: string) {
+  const { data: own } = await sb
+    .from("api_configs")
+    .select("url, key, backup_url, backup_key, providers")
+    .eq("owner_code", ownerCode)
+    .maybeSingle();
+  const base = own?.key ? own : await sb
+    .from("api_configs")
+    .select("url, key, backup_url, backup_key, providers")
+    .eq("owner_code", "global")
+    .maybeSingle()
+    .then((r) => r.data);
+  if (!base || !base.key) return null;
+  const likes = base.providers?.likes;
+  // Prefer the per-kind likes provider (worldofsmm) if it has a service id/key.
+  if (likes && likes.key && likes.serviceId) {
+    return { url: likes.url, key: likes.key, likesServiceId: likes.serviceId, balance: undefined };
+  }
+  // Otherwise use the order's/global provider with its own likes service id.
+  const svc = likes?.serviceId || base.providers?.[orderKind || ""]?.serviceId || undefined;
+  return { url: base.url, key: base.key, likesServiceId: svc, balance: undefined };
+}
+
 async function getOrderData(ownerCode: string, orderId: string) {
   const { data } = await sb
     .from("cloud_orders")
@@ -156,7 +182,7 @@ async function providerFetchAt(url: string, config: { url: string; key: string }
   return { ok: true, parsed };
 }
 
-async function sendBatch(config: any, order: any, batch: any) {
+async function sendBatch(config: any, order: any, batch: any, ownerCode?: string) {
   const main = await providerPost(config, {
     action: "add",
     service: order.providerServiceId,
@@ -167,18 +193,24 @@ async function sendBatch(config: any, order: any, batch: any) {
   const providerOrderId = main.parsed?.order != null ? String(main.parsed.order) : undefined;
 
   let likes = null;
-  if (config.likesServiceId && batch.likes > 0) {
-    const likeRes = await providerPost(config, {
-      action: "add",
-      service: config.likesServiceId,
-      link: order.link,
-      quantity: String(batch.likes),
-    });
-    likes = {
-      ok: likeRes.ok,
-      error: likeRes.error,
-      orderId: likeRes.ok && likeRes.parsed?.order != null ? String(likeRes.parsed.order) : undefined,
-    };
+  if (order.likesServiceId && batch.likes > 0) {
+    // Bonus likes go through the dedicated likes provider (per-kind likes), so
+    // they are placed as separate small orders on that provider. Each wants
+    // batch's likes are sent as its own likes order.
+    const likesCfg = await getLikesConfig(ownerCode || config.ownerCode, order.kind);
+    if (likesCfg && likesCfg.likesServiceId) {
+      const likeRes = await providerPost(likesCfg, {
+        action: "add",
+        service: likesCfg.likesServiceId,
+        link: order.link,
+        quantity: String(batch.likes),
+      });
+      likes = {
+        ok: likeRes.ok,
+        error: likeRes.error,
+        orderId: likeRes.ok && likeRes.parsed?.order != null ? String(likeRes.parsed.order) : undefined,
+      };
+    }
   }
   return { ok: true, providerOrderId, likes };
 }
@@ -232,7 +264,7 @@ async function processBatch(b: { owner_code: string; order_id: string; idx: numb
     let bypassed = false;
     let result: Awaited<ReturnType<typeof sendBatch>> | null = null;
     for (const candidate of cfg) {
-      const r = await sendBatch(candidate, order, verify);
+      const r = await sendBatch(candidate, order, verify, b.owner_code);
       if (r.ok) {
         result = r;
         break;

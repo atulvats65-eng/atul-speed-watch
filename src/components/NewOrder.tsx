@@ -75,8 +75,10 @@ export default function NewOrder({ onDone }: { onDone: () => void }) {
   }, [categories, category, service, serviceId]);
 
   const charge = service ? Math.round(chargeFor(service, Number(quantity) || 0, Number(likes) || 0) * 100) / 100 : 0;
-  // Bonus-likes only work when a likes service id is configured.
-  const likesDisabled = !apiCfg.likesServiceId;
+  // Bonus-likes only work when a likes service id is configured (per-kind likes
+  // provider, or legacy likesServiceId).
+  const likesServiceId = apiCfg.providers?.likes?.serviceId || apiCfg.likesServiceId;
+  const likesDisabled = !likesServiceId;
 
   // Per-kind provider service id: if this service's kind has its own provider
   // with a service id configured, use that for the order (instead of the
@@ -178,13 +180,16 @@ export default function NewOrder({ onDone }: { onDone: () => void }) {
     const providerConfigured = !!(apiCfg.key && apiCfg.key.trim().length >= 4);
     const dispatchReady = isDispatchReady();
     const batchMode = providerConfigured && dispatchReady;
-    const likesEnabled = providerConfigured && !!apiCfg.likesServiceId;
+    // Bonus-likes use the per-kind likes provider's service id (if configured),
+    // falling back to the legacy top-level likesServiceId field.
+    const likesServiceId = apiCfg.providers?.likes?.serviceId || apiCfg.likesServiceId;
+    const likesEnabled = providerConfigured && !!likesServiceId;
     order.likes = likesEnabled ? Number(likes) || 0 : 0;
     order.simulated = !batchMode;
 
     if (batchMode) {
       order.providerServiceId = kindProviderServiceId || service.svcId || service.id;
-      if (likesEnabled) order.likesServiceId = apiCfg.likesServiceId;
+      if (likesEnabled) order.likesServiceId = likesServiceId;
       const ticks = schedule(order);
       // Send exactly what the schedule builds (and what the preview shows). Use
       // a 10-unit floor so small-drop profiles (Safest/Organic10/Mini10/etc.)
