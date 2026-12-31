@@ -1,8 +1,14 @@
-// Vercel serverless function: SMM API proxy.
+// Vercel serverless function: SMM API proxy with provider rotation.
 // The browser never talks to the SMM provider directly (it blocks CORS). This
 // function forwards the POST to the provider with browser-like headers so
 // Cloudflare bot-blocks (404/403) are avoided. Uses the shared guard (guard.mjs)
 // for allowlist + DNS/private-IP + timeout + size-cap hardening.
+//
+// Provider rotation (stateless):
+//   - x-providers   : comma-separated provider URLs (optional)
+//   - x-provider-index : which provider to use for this request (optional, default 0)
+//   - x-next-provider-index : returned in response headers for client to track next
+// If x-providers is not provided, falls back to single x-target header (old behavior).
 
 import { forwardFetch } from "../guard.mjs";
 
@@ -15,8 +21,23 @@ export default async function handler(req, res) {
     return;
   }
 
-  const target = String(req.headers["x-target"] || "").trim();
-  if (!target) {
+  const providersHeader = String(req.headers["x-providers"] || "").trim();
+  const currentIndex = parseInt(String(req.headers["x-provider-index"] || "0"), 10);
+
+  let target = String(req.headers["x-target"] || "").trim();
+  let nextIndex = currentIndex;
+
+  if (providersHeader) {
+    const providers = providersHeader.split(",").map(u => u.trim()).filter(Boolean);
+    if (providers.length === 0) {
+      res.status(400).json({ error: "x-providers list empty" });
+      return;
+    }
+    // Safe modulo for negative or large indices
+    const idx = ((currentIndex % providers.length) + providers.length) % providers.length;
+    target = providers[idx];
+    nextIndex = (idx + 1) % providers.length;
+  } else if (!target) {
     res.status(400).json({ error: "X-Target header missing" });
     return;
   }
@@ -52,6 +73,13 @@ export default async function handler(req, res) {
     } catch {
       data = { raw: upstream.body.toString("utf8").slice(0, 300) };
     }
+
+    // Tell client which provider to use next (only when rotation is active)
+    if (providersHeader) {
+      res.setHeader("x-next-provider-index", String(nextIndex));
+      res.setHeader("x-used-provider", target);
+    }
+
     res.status(upstream.status).json(data);
   } catch (e) {
     const status = e instanceof TypeError && e.name === "TimeoutError" ? 504 : 502;

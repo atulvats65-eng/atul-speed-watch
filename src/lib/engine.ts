@@ -363,23 +363,24 @@ function safestSchedule(o: Order): Tick[] {
   const seed = (hashInt(o.id || "") ^ ((o.createdAt || 0) >>> 0)) >>> 0;
   const rnd = mulberry32(seed || 1);
 
-  const sessions = 4 + Math.floor(rnd() * 4); // 4–7 sessions
-  const targetDrops = Math.max(sessions * 3, Math.round(q / 15));
-  const raw = Array.from({ length: targetDrops }, () => 5 + rnd() * 15);
-  const sizes = clampSizes(raw, q, 5, 20);
+  const sessions = 4 + Math.floor(rnd() * 3); // 4–6 sessions
+  const targetDrops = Math.max(sessions * 2, Math.round(q / 18));
+  // Sizes in [10,20] so batches land between 10 and 20.
+  const raw = Array.from({ length: targetDrops }, () => 10 + rnd() * 10);
+  const sizes = clampSizes(raw, q, 10, 20);
 
   const ticks: Tick[] = [];
   let cum = 0;
   let t = o.createdAt;
   let si = 0;
   for (let s = 0; s < sessions; s++) {
-    const ramp = 0.5 + 0.9 * Math.sin((Math.PI * (s + 0.5)) / sessions);
-    const dropsInSession = 8 + Math.floor(rnd() * 10);
+    const dropsInSession = Math.max(4, Math.ceil(sizes.length / sessions));
     for (let d = 0; d < dropsInSession; d++) {
       if (si >= sizes.length || cum >= q) break;
       const amount = sizes[si]!;
       si++;
-      t += (6 + rnd() * 6) * 60_000;
+      // ~3000/day → a drop every ~5 min on average.
+      t += (4 + rnd() * 6) * 60_000;
       if (o.night === "pause" && isNight(t)) {
         const dd = new Date(t + IST);
         dd.setUTCHours(7, 0, 0, 0);
@@ -390,12 +391,12 @@ function safestSchedule(o: Order): Tick[] {
       cum += amount;
       ticks.push({ t, amount, likes: Math.round((amount / q) * o.likes), cumulative: Math.min(cum, q) });
     }
-    if (s < sessions - 1 && cum < q) t += (30 + rnd() * 60) * 60_000;
+    if (s < sessions - 1 && cum < q) t += (20 + rnd() * 20) * 60_000;
   }
   while (si < sizes.length && cum < q) {
     const amount = sizes[si]!;
     si++;
-    t += (6 + rnd() * 6) * 60_000;
+    t += (4 + rnd() * 6) * 60_000;
     cum += amount;
     ticks.push({ t, amount, likes: Math.round((amount / q) * o.likes), cumulative: Math.min(cum, q) });
   }
