@@ -114,8 +114,6 @@ export function purgeDemoOrders() {
 export interface ApiCfg {
   url: string;
   key: string;
-  backupUrl: string;
-  backupKey: string;
   /** Provider service id for bonus likes (R1). If unset, bonus-likes are
    *  disabled because there is no likes service to send them to. */
   likesServiceId?: string;
@@ -129,7 +127,7 @@ export interface ApiCfg {
 
 const K_API_CFG_BASE = "atul_api_cfg";
 const K_API_CFG = () => nsKey(K_API_CFG_BASE);
-const EMPTY_API: ApiCfg = { url: "", key: "", backupUrl: "", backupKey: "" };
+const EMPTY_API: ApiCfg = { url: "", key: "" };
 export const useApiCfg = () => useStored<ApiCfg>(K_API_CFG(), EMPTY_API);
 export const getApiCfg = () => read<ApiCfg>(K_API_CFG(), EMPTY_API);
 export function saveApiCfg(cfg: ApiCfg) {

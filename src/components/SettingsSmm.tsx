@@ -24,8 +24,6 @@ export default function SettingsSmm() {
   const imported = useApiServices();
   const [url, setUrl] = useState(saved.url || "");
   const [key, setKey] = useState(saved.key);
-  const [backupUrl, setBackupUrl] = useState(saved.backupUrl);
-  const [backupKey, setBackupKey] = useState(saved.backupKey);
   const [likesSvc, setLikesSvc] = useState(saved.likesServiceId ?? "");
   const [extraProviders, setExtraProviders] = useState<ProviderRow[]>(
     (saved.extraProviders || []).map((p: any) => ({ url: p.url || "", key: p.key || "" }))
@@ -60,8 +58,6 @@ export default function SettingsSmm() {
     saveApiCfg({
       url: u,
       key: key.trim(),
-      backupUrl: withBackup ? backupUrl.trim() : "",
-      backupKey: withBackup ? backupKey.trim() : "",
       likesServiceId: likesSvc.trim() || undefined,
       providers: hasProvider ? providers : undefined,
       extraProviders: extraProviders.filter((p) => p.url.trim() && p.key.trim()).map((p) => ({ url: p.url.trim(), key: p.key.trim() })),
@@ -160,12 +156,6 @@ export default function SettingsSmm() {
           </Field>
           <Field label="API Key">
             <Input type="password" placeholder="••••••••" value={key} onChange={(e) => setKey(e.target.value)} />
-          </Field>
-          <Field label="Backup URL (optional)">
-            <Input placeholder="https://backup.example.com/api/v2" value={backupUrl} onChange={(e) => setBackupUrl(e.target.value)} />
-          </Field>
-          <Field label="Backup Key (optional)">
-            <Input type="password" placeholder="••••••••" value={backupKey} onChange={(e) => setBackupKey(e.target.value)} />
           </Field>
         </div>
 
