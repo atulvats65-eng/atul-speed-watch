@@ -798,6 +798,8 @@ export interface Batch {
   quantity: number;
   likes: number;
   state?: "scheduled" | "sending" | "sent" | "failed" | "cancelled";
+  /** Which provider (0-based index into extraProviders) this batch goes to. */
+  providerIndex?: number;
   providerOrderId?: string;
   providerStatus?: string;
   attempts?: number;
@@ -858,6 +860,21 @@ export function mergeToMin(ticks: Tick[], min: number): Batch[] {
   return batches;
 }
 
+
+// Assign round-robin provider indices to batches so each batch goes to a
+// different provider (provider 0, provider 1, provider 2, provider 0, ...).
+// If there are no extra providers, all batches get providerIndex undefined
+// (use the main provider).
+export function assignProviderIndices(
+  batches: Batch[],
+  extraProviders: { url: string; key: string }[] = [],
+): Batch[] {
+  if (extraProviders.length === 0) return batches;
+  return batches.map((b, i) => ({
+    ...b,
+    providerIndex: i % extraProviders.length,
+  }));
+}
 
 export interface Progress {
   ticks: Tick[];

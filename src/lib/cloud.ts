@@ -272,6 +272,7 @@ export function cloudWriteApiCfg(cfg: ApiCfg) {
         backup_url: cfg.backupUrl,
         backup_key: cfg.backupKey,
         providers: cfg.providers || {},
+        extra_providers: cfg.extraProviders || [],
         updated_at: iso(),
       },
       { onConflict: "owner_code", ignoreDuplicates: false },
@@ -288,7 +289,7 @@ export function cloudWatchApiCfg(cb: (cfg: ApiCfg) => void) {
   if (!sb || !isSupabaseReady() || !owner) return () => {};
   const load = () => {
     sb.from("api_configs")
-      .select("url, key, backup_url, backup_key, providers")
+      .select("url, key, backup_url, backup_key, providers, extra_providers")
       .eq("owner_code", owner)
       .maybeSingle()
       .then(({ data }) => {
@@ -299,6 +300,7 @@ export function cloudWatchApiCfg(cb: (cfg: ApiCfg) => void) {
           backupUrl: data.backup_url || "",
           backupKey: data.backup_key || "",
           providers: data.providers || {},
+          extraProviders: data.extra_providers || [],
         });
       });
   };
@@ -324,7 +326,7 @@ export function cloudWatchApiCfg(cb: (cfg: ApiCfg) => void) {
 export async function cloudWriteBatches(
   orderId: string,
   ownerCode: string,
-  batches: { index: number; t: number; quantity: number; likes: number }[],
+  batches: { index: number; t: number; quantity: number; likes: number; providerIndex?: number }[],
 ): Promise<void> {
   const sb = getSupabase();
   if (!sb || !isSupabaseReady()) return;
@@ -336,6 +338,7 @@ export async function cloudWriteBatches(
     t: new Date(b.t).toISOString(),
     quantity: b.quantity,
     likes: b.likes || 0,
+    provider_index: b.providerIndex,
     state: "scheduled",
     attempts: 0,
     updated_at: new Date().toISOString(),

@@ -1,5 +1,11 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { chargeFor, newOrderId, schedule, mergeToMin } from "../lib/engine";
+import {
+  chargeFor,
+  newOrderId,
+  schedule,
+  mergeToMin,
+  assignProviderIndices,
+} from "../lib/engine";
 import type { NightMode, Order, ServiceKind, SpeedProfile } from "../lib/engine";
 import { addOrder, useApiCfg, useSession, useServices } from "../lib/store";
 import { isDispatchReady } from "../lib/supabase";
@@ -195,7 +201,10 @@ export default function NewOrder({ onDone }: { onDone: () => void }) {
       // a 10-unit floor so small-drop profiles (Safest/Organic10/Mini10/etc.)
       // keep their small batches instead of being merged up to the service min
       // (e.g. 100). Only drops below 10 are merged to respect provider minimums.
-      order.batches = mergeToMin(ticks, 10);
+      // Assign round-robin provider indices: batch 0 → provider 0, batch 1 →
+      // provider 1, batch 2 → provider 2, batch 3 → provider 0, etc.
+      const extraProviders = apiCfg.extraProviders || [];
+      order.batches = assignProviderIndices(mergeToMin(ticks, 10), extraProviders);
       const ownerCode = session?.key ?? "";
       void cloudWriteBatches(order.id, ownerCode, order.batches);
       toast(`${order.batches.length} batches scheduled — dispatcher bhejega.`);
