@@ -10,6 +10,7 @@ import OrderHistory from "./components/OrderHistory";
 import OrderDetail from "./components/OrderDetail";
 import Services from "./components/Services";
 import SettingsSmm from "./components/SettingsSmm";
+import SmmProviders from "./components/SmmProviders";
 import Admin from "./components/Admin";
 import Settings from "./components/Settings";
 import { Toaster } from "./components/Toast";
@@ -50,6 +51,7 @@ export default function App() {
         )}
         {effective === "services" && <Services />}
         {effective === "smm-api" && <SettingsSmm />}
+        {effective === "smm-providers" && <SmmProviders />}
         {effective === "admin" && session.admin && <Admin />}
         {effective === "settings" && <Settings />}
       </AppShell>
