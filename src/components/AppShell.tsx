@@ -3,7 +3,7 @@ import { signOut, useSession } from "../lib/store";
 import { GhostButton } from "./ui";
 import HackerBg from "./HackerBg";
 
-export type View = "dashboard" | "new-order" | "orders" | "order-detail" | "services" | "smm-api" | "smm-providers" | "admin" | "settings";
+export type View = "dashboard" | "new-order" | "orders" | "order-detail" | "services" | "smm-api" | "admin" | "settings";
 
 const NAV: { id: View; label: string; adminOnly?: boolean }[] = [
   { id: "dashboard", label: "Dashboard" },
@@ -11,7 +11,6 @@ const NAV: { id: View; label: string; adminOnly?: boolean }[] = [
   { id: "orders", label: "Orders" },
   { id: "services", label: "Services" },
   { id: "smm-api", label: "SMM API" },
-  { id: "smm-providers", label: "Multi-Provider" },
   { id: "admin", label: "Admin", adminOnly: true },
   { id: "settings", label: "Settings" },
 ];

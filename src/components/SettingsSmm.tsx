@@ -6,6 +6,8 @@ import { providerCall, guessKind, parseBalance } from "../lib/smmClient";
 import { Button, Card, Field, Input } from "./ui";
 import { toast } from "./Toast";
 
+type ProviderRow = { url: string; key: string };
+
 const KINDS: ServiceKind[] = ["views", "likes", "followers", "comments", "shares", "saves", "reposts"];
 const KIND_LABEL: Record<ServiceKind, string> = {
   views: "Views",
@@ -25,6 +27,9 @@ export default function SettingsSmm() {
   const [backupUrl, setBackupUrl] = useState(saved.backupUrl);
   const [backupKey, setBackupKey] = useState(saved.backupKey);
   const [likesSvc, setLikesSvc] = useState(saved.likesServiceId ?? "");
+  const [extraProviders, setExtraProviders] = useState<ProviderRow[]>(
+    (saved.extraProviders || []).map((p: any) => ({ url: p.url || "", key: p.key || "" }))
+  );
   const [busy, setBusy] = useState(false);
   const [balance, setBalance] = useState<string | null>(null);
   const [kindInputs, setKindInputs] = useState<Record<ServiceKind, { url: string; key: string; serviceId: string }>>(() => {
@@ -59,6 +64,7 @@ export default function SettingsSmm() {
       backupKey: withBackup ? backupKey.trim() : "",
       likesServiceId: likesSvc.trim() || undefined,
       providers: hasProvider ? providers : undefined,
+      extraProviders: extraProviders.filter((p) => p.url.trim() && p.key.trim()).map((p) => ({ url: p.url.trim(), key: p.key.trim() })),
     });
     toast("API config save ho gayi.");
     return true;
@@ -161,6 +167,58 @@ export default function SettingsSmm() {
           <Field label="Backup Key (optional)">
             <Input type="password" placeholder="••••••••" value={backupKey} onChange={(e) => setBackupKey(e.target.value)} />
           </Field>
+        </div>
+
+        {/* Extra Providers (Rotation) */}
+        <div className="rounded-xl border border-slate-200 p-4">
+          <div className="flex items-center justify-between mb-3">
+            <h3 className="mb-1 text-sm font-semibold text-slate-800">Extra Providers (Rotation)</h3>
+            <Button
+              onClick={() => setExtraProviders([...extraProviders, { url: "", key: "" }])}
+              size="sm"
+            >
+              + Add Provider
+            </Button>
+          </div>
+          <p className="mb-3 text-xs text-slate-500">
+            Har ek order ke baad order dusre provider pe switch hoga (round-robin).
+          </p>
+          <div className="space-y-2">
+            {extraProviders.map((p, i) => (
+              <div key={i} className="grid gap-2 sm:grid-cols-[1fr_1fr_120px]">
+                <Input
+                  placeholder="https://provider.com/api/v2"
+                  value={p.url}
+                  onChange={(e) => {
+                    const next = [...extraProviders];
+                    next[i] = { ...next[i], url: e.target.value };
+                    setExtraProviders(next);
+                  }}
+                />
+                <Input
+                  type="password"
+                  placeholder="API key"
+                  value={p.key}
+                  onChange={(e) => {
+                    const next = [...extraProviders];
+                    next[i] = { ...next[i], key: e.target.value };
+                    setExtraProviders(next);
+                  }}
+                />
+                <Button
+                  variant="destructive"
+                  size="sm"
+                  onClick={() => setExtraProviders(extraProviders.filter((_, j) => j !== i))}
+                  disabled={extraProviders.length === 1}
+                >
+                  ×
+                </Button>
+              </div>
+            ))}
+          </div>
+        </div>
+
+        <div className="grid gap-4 sm:grid-cols-2">
           <Field label="Likes Service ID (optional — bonus likes)">
             <Input placeholder="Provider likes service id" value={likesSvc} onChange={(e) => setLikesSvc(e.target.value)} />
             <p className="mt-1 text-xs text-slate-400">
