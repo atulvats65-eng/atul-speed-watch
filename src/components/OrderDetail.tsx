@@ -1,9 +1,17 @@
 import { useEffect, useState } from "react";
-import { deleteOrder, updateOrder, useOrders } from "../lib/store";
-import { progress, profileParams } from "../lib/engine";
+import { deleteOrder, updateOrder, useOrders, useApiCfg, useSession } from "../lib/store";
+import {
+  progress,
+  profileParams,
+  calcRefillRemaining,
+  createRefillBatches,
+  assignProviderIndices,
+} from "../lib/engine";
 import StatusBadge from "./StatusBadge";
 import { GrowthChart, DropsChart } from "./DeliveryCharts";
 import { Button, GhostButton } from "./ui";
+import { toast } from "./Toast";
+import { cloudWriteBatches } from "../lib/cloud";
 
 function useNow(ms = 1000) {
   const [now, setNow] = useState(() => Date.now());
@@ -26,6 +34,7 @@ const fmtIn = (ms: number) => {
 
 export default function OrderDetail({ orderId, onBack }: { orderId: string; onBack: () => void }) {
   const orders = useOrders();
+  const session = useSession();
   const now = useNow(1000);
   const o = orders.find((x) => x.id === orderId);
 
@@ -39,6 +48,37 @@ export default function OrderDetail({ orderId, onBack }: { orderId: string; onBa
 
   const p = progress(o, now);
   const pp = profileParams(o);
+  const apiCfg = useApiCfg();
+  const [refilling, setRefilling] = useState(false);
+
+  const refillRemaining = calcRefillRemaining(o, now);
+  const canRefill = refillRemaining.remaining > 0 && !o.cancelled && p.status !== "completed";
+
+  const doRefill = async () => {
+    if (!canRefill) return;
+    setRefilling(true);
+    try {
+      const extraProviders = apiCfg.extraProviders || [];
+      const refillBatches = createRefillBatches(o, extraProviders);
+      if (refillBatches.length === 0) {
+        toast("Koi baaki quantity bachi nahi hai refill ke liye.", "error");
+        return;
+      }
+      const updatedBatches = assignProviderIndices(refillBatches, extraProviders);
+      const ownerCode = session?.key ?? "";
+      await cloudWriteBatches(o.id, ownerCode, updatedBatches);
+      updateOrder(o.id, {
+        refilled: true,
+        refillCount: (o.refillCount ?? 0) + 1,
+        batches: [...(o.batches ?? []), ...updatedBatches],
+      });
+      toast.success(`${refillRemaining.remaining} units ka refill bhej diya gaya.`);
+    } catch (e) {
+      toast("Refill fail hua: " + (e instanceof Error ? e.message : String(e)), "error");
+    } finally {
+      setRefilling(false);
+    }
+  };
 
   const info: [string, string][] = [
     ["Order ID", "#" + o.id],
@@ -54,6 +94,9 @@ export default function OrderDetail({ orderId, onBack }: { orderId: string; onBa
     ["Total drops", `${p.done.length} / ${p.ticks.length}`],
     ["Next drop", p.next ? `${p.next.amount} units · ${fmtIn(p.next.t - now)}` : "—"],
     ["Cancel", o.cancelled ? "Yes" : "No"],
+    ...(o.refilled ? ([["Refills", `${o.refillCount} time(s)`]] as [string, string][]) : []),
+    ...(o.providerDelivered ? ([["Provider delivered", `${o.providerDelivered.toLocaleString("en-IN")} / ${o.quantity.toLocaleString("en-IN")}`]] as [string, string][]) : []),
+    ...(refillRemaining.remaining > 0 ? ([["Remaining for refill", `${refillRemaining.remaining.toLocaleString("en-IN")} units`]] as [string, string][]) : []),
   ];
 
   return (
@@ -62,10 +105,19 @@ export default function OrderDetail({ orderId, onBack }: { orderId: string; onBa
         <GhostButton onClick={onBack}>← Orders</GhostButton>
         <h1 className="text-lg font-semibold text-slate-800">Order #{o.id}</h1>
         <StatusBadge status={p.status} />
-        <div className="ml-auto flex gap-2">
+        <div className="ml-auto flex gap-2 flex-wrap">
           {!o.cancelled && p.status !== "completed" && (
             <Button className="bg-slate-200 text-xs text-slate-800 hover:bg-slate-300" onClick={() => updateOrder(o.id, { cancelled: true, cancelledAt: Date.now() })}>
               Cancel Order
+            </Button>
+          )}
+          {canRefill && (
+            <Button
+              className="bg-amber-100 text-xs text-amber-800 hover:bg-amber-200"
+              onClick={doRefill}
+              disabled={refilling}
+            >
+              {refilling ? "Refilling…" : `Refill ${refillRemaining.remaining}`}
             </Button>
           )}
           <Button className="bg-red-100 text-xs text-red-600 hover:bg-red-200" onClick={() => { if (confirm("Delete this order?")) { deleteOrder(o.id); onBack(); } }}>

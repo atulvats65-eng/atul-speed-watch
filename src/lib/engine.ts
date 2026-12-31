@@ -93,6 +93,12 @@ export interface Order {
   likesServiceId?: string;
   /** Provider's order id when the order was placed with the SMM provider. */
   providerOrderId?: string;
+  /** Units actually confirmed delivered by the provider (may be less than quantity). */
+  providerDelivered?: number;
+  /** Whether this order has been refilled at least once. */
+  refilled?: boolean;
+  /** How many times this order has been refilled. */
+  refillCount?: number;
 }
 
 export function profileParams(o: Order): ProfileParams {
@@ -848,8 +854,25 @@ export function mergeToMin(ticks: Tick[], min: number): Batch[] {
     if (batches.length > 0) {
       const lastB = batches[batches.length - 1]!;
       if (lastB.quantity + acc <= BATCH_MAX_QTY) {
+        // Merge leftover into last batch if it fits
         lastB.quantity += acc;
         lastB.likes += accLikes;
+      } else if (acc < floor) {
+        // Leftover is below floor — split it across existing batches instead of
+        // creating a sub-floor batch that providers may reject.
+        let remaining = acc;
+        let bi = batches.length - 1;
+        while (remaining > 0 && bi >= 0) {
+          const b = batches[bi]!;
+          const space = BATCH_MAX_QTY - b.quantity;
+          if (space > 0) {
+            const take = Math.min(remaining, space);
+            b.quantity += take;
+            b.likes += Math.round((take / acc) * accLikes);
+            remaining -= take;
+          }
+          bi--;
+        }
       } else {
         batches.push({ index: batches.length, t: firstT, quantity: acc, likes: accLikes });
       }
@@ -873,6 +896,45 @@ export function assignProviderIndices(
   return batches.map((b, i) => ({
     ...b,
     providerIndex: i % extraProviders.length,
+  }));
+}
+
+// Calculate how many units remain to be delivered for refill purposes.
+// Returns remaining units and the last batch index used.
+export function calcRefillRemaining(o: Order, now: number): {
+  remaining: number;
+  deliveredByProvider: number;
+  lastBatchIndex: number;
+} {
+  const providerDelivered = Math.min(o.providerDelivered ?? 0, o.quantity);
+  const remaining = Math.max(0, o.quantity - providerDelivered);
+  const lastBatchIdx = o.batches ? o.batches.length - 1 : -1;
+  return { remaining, deliveredByProvider: providerDelivered, lastBatchIndex: lastBatchIdx };
+}
+
+// Create refill batches for the remaining units, continuing provider rotation
+// from where the last batch left off.
+export function createRefillBatches(
+  o: Order,
+  extraProviders: { url: string; key: string }[] = [],
+): Batch[] {
+  const { remaining } = calcRefillRemaining(o, Date.now());
+  if (remaining <= 0) return [];
+
+  // Build a synthetic tick for the remaining quantity at now + 1 min
+  const tick: Tick = {
+    t: Date.now() + 60_000,
+    amount: remaining,
+    likes: Math.round((remaining / o.quantity) * (o.likes || 0)),
+    cumulative: o.quantity,
+  };
+
+  const batches = mergeToMin([tick], 10);
+  // Continue provider rotation from the next index after the last batch
+  const startIdx = (o.batches ? o.batches.length : 0) % Math.max(1, extraProviders.length);
+  return batches.map((b, i) => ({
+    ...b,
+    providerIndex: extraProviders.length > 0 ? (startIdx + i) % extraProviders.length : undefined,
   }));
 }
 
