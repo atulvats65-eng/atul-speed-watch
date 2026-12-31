@@ -50,7 +50,7 @@ const MIME = {
 };
 
 const server = createServer(async (req, res) => {
-  // ---- SMM API proxy ---- (guarded: allowlist + DNS/private-IP + timeout + cap)
+  // ---- SMM API proxy with provider rotation ---- (guarded: allowlist + DNS/private-IP + timeout + cap)
   if (req.method === "POST" && req.url.startsWith("/api/smm")) {
     let body = "";
     try {
@@ -60,12 +60,28 @@ const server = createServer(async (req, res) => {
       res.end(JSON.stringify({ error: "Body too large" }));
       return;
     }
-    const target = String(req.headers["x-target"] || "").trim();
-    if (!target) {
+
+    const providersHeader = String(req.headers["x-providers"] || "").trim();
+    const currentIndex = parseInt(String(req.headers["x-provider-index"] || "0"), 10);
+    let target = String(req.headers["x-target"] || "").trim();
+    let nextIndex = currentIndex;
+
+    if (providersHeader) {
+      const providers = providersHeader.split(",").map(u => u.trim()).filter(Boolean);
+      if (providers.length === 0) {
+        res.writeHead(400, { "Content-Type": "application/json; charset=utf-8" });
+        res.end(JSON.stringify({ error: "x-providers list empty" }));
+        return;
+      }
+      const idx = ((currentIndex % providers.length) + providers.length) % providers.length;
+      target = providers[idx];
+      nextIndex = (idx + 1) % providers.length;
+    } else if (!target) {
       res.writeHead(400, { "Content-Type": "application/json; charset=utf-8" });
       res.end(JSON.stringify({ error: "X-Target header missing" }));
       return;
     }
+
     try {
       const upstream = await forwardFetch(target, {
         method: "POST",
@@ -78,6 +94,12 @@ const server = createServer(async (req, res) => {
         },
         body,
       });
+
+      if (providersHeader) {
+        res.setHeader("x-next-provider-index", String(nextIndex));
+        res.setHeader("x-used-provider", target);
+      }
+
       res.writeHead(upstream.status, { "Content-Type": "application/json; charset=utf-8" });
       res.end(upstream.body);
     } catch (e) {

@@ -22,6 +22,7 @@ export type SmmResult = {
   error?: string;
   data: unknown;
   targetUsed: string;
+  nextProviderIndex?: number;
 };
 
 function buildCandidates(baseUrl: string): string[] {
@@ -37,10 +38,57 @@ export async function providerCall(
   key: string,
   action: string,
   params: Record<string, string> = {},
+  providers?: string[],
+  providerIndex = 0,
 ): Promise<SmmResult> {
-  const candidates = buildCandidates(baseUrl);
   const body = new URLSearchParams({ key, action, ...params }).toString();
 
+  // Multiple providers: rotate via x-providers header
+  if (providers && providers.length > 0) {
+    const idx = ((providerIndex % providers.length) + providers.length) % providers.length;
+    const target = providers[idx];
+    const nextIndex = (idx + 1) % providers.length;
+
+    const ctrl = new AbortController();
+    const to = setTimeout(() => ctrl.abort(), 12000);
+    try {
+      const res = await fetch("/api/smm", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/x-www-form-urlencoded",
+          "x-providers": providers.join(","),
+          "x-provider-index": String(idx),
+        },
+        body,
+        signal: ctrl.signal,
+      });
+      const text = await res.text();
+      let data: unknown = null;
+      let error: string | undefined = undefined;
+      if (text.trim()) {
+        try {
+          const parsed = JSON.parse(text);
+          data = parsed;
+          if (parsed && typeof (parsed as { error?: unknown }).error === "string") {
+            error = (parsed as { error: string }).error;
+          }
+        } catch {
+          /* non-JSON body */
+        }
+      }
+      if (!error && res.ok) {
+        return { ok: true, status: res.status, data, targetUsed: target, nextProviderIndex: nextIndex };
+      }
+      return { ok: false, status: res.status, error: error ?? `HTTP ${res.status}`, data: null, targetUsed: target, nextProviderIndex: nextIndex };
+    } catch (e) {
+      return { ok: false, status: 0, error: `@ ${target}: ${e instanceof Error ? e.message : String(e)}`, data: null, targetUsed: target, nextProviderIndex: nextIndex };
+    } finally {
+      clearTimeout(to);
+    }
+  }
+
+  // Legacy single-provider path (tries baseUrl and /v2 suffix)
+  const candidates = buildCandidates(baseUrl);
   let lastErr = "Koi response nahi mila.";
 
   for (const target of candidates) {
