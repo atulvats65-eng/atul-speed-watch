@@ -1,0 +1,139 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+  <title>SMM Multi-Provider UI</title>
+  <style>
+    * { box-sizing: border-box; font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+    body { max-width: 700px; margin: 40px auto; padding: 0 20px; line-height: 1.5; background: #f8fafc; }
+    h2 { margin-top: 0; color: #1e293b; }
+    .card { background: white; border: 1px solid #e2e8f0; border-radius: 12px; padding: 24px; margin-bottom: 20px; box-shadow: 0 1px 3px rgba(0,0,0,0.1); }
+    .providers { margin-bottom: 20px; }
+    .provider-row { display: flex; gap: 8px; align-items: center; margin-bottom: 8px; }
+    .provider-row input[type="text"] { flex: 1; padding: 10px 12px; border: 1px solid #cbd5e1; border-radius: 8px; font-size: 14px; outline: none; }
+    .provider-row input[type="text"]:focus { border-color: #2563eb; }
+    .btn-add { background: #22c55e; color: white; border: none; border-radius: 8px; padding: 10px 16px; cursor: pointer; font-weight: 600; font-size: 14px; white-space: nowrap; }
+    .btn-add:hover { background: #16a34a; }
+    .btn-remove { background: #ef4444; color: white; border: none; border-radius: 8px; padding: 8px 12px; cursor: pointer; font-size: 14px; line-height: 1; }
+    .btn-remove:hover { background: #dc2626; }
+    .form-group { margin-bottom: 14px; }
+    .form-group label { display: block; margin-bottom: 6px; font-weight: 500; font-size: 14px; color: #334155; }
+    .form-group input, .form-group textarea { width: 100%; padding: 10px 12px; border: 1px solid #cbd5e1; border-radius: 8px; font-size: 14px; outline: none; }
+    .form-group input:focus, .form-group textarea:focus { border-color: #2563eb; }
+    .form-group textarea { resize: vertical; min-height: 90px; font-family: inherit; }
+    .btn-submit { background: #2563eb; color: white; border: none; border-radius: 8px; padding: 12px 20px; cursor: pointer; font-weight: 600; font-size: 15px; width: 100%; }
+    .btn-submit:hover { background: #1d4ed8; }
+    .btn-submit:disabled { opacity: 0.6; cursor: not-allowed; }
+    #result { margin-top: 20px; padding: 16px; border-radius: 8px; background: #f1f5f9; border: 1px solid #e2e8f0; white-space: pre-wrap; font-size: 13px; display: none; color: #334155; word-break: break-all; }
+    .hint { color: #64748b; font-size: 13px; margin-top: 6px; }
+    .badge { display: inline-block; background: #e0e7ff; color: #3730a3; padding: 2px 8px; border-radius: 4px; font-size: 12px; margin-left: 8px; }
+  </style>
+</head>
+<body>
+
+  <h2>SMM API — Multiple Providers <span class="badge">+ Icon Ready</span></h2>
+
+  <div class="card providers">
+    <h3 style="margin-top: 0">Provider APIs</h3>
+    <div id="provider-list"></div>
+    <button class="btn-add" id="add-provider">+ Add Another Provider</button>
+    <p class="hint">Har ek order ke baad order dusre provider pe switch hoga (round-robin). Kitne bhi providers add kar sakte ho.</p>
+  </div>
+
+  <div class="card">
+    <h3 style="margin-top: 0">Place Order</h3>
+    <div class="form-group">
+      <label>Service ID</label>
+      <input type="text" id="service-id" placeholder="e.g. 101" />
+    </div>
+    <div class="form-group">
+      <label>Link / Target URL</label>
+      <input type="text" id="link" placeholder="https://example.com/post" />
+    </div>
+    <div class="form-group">
+      <label>Quantity</label>
+      <input type="number" id="quantity" placeholder="100" />
+    </div>
+    <button class="btn-submit" id="submit-order">Send Order to SMM API</button>
+  </div>
+
+  <div id="result"></div>
+
+  <script>
+    const providerList = document.getElementById('provider-list');
+    const addBtn = document.getElementById('add-provider');
+    const submitBtn = document.getElementById('submit-order');
+    const resultBox = document.getElementById('result');
+
+    function addProviderRow(url = '') {
+      const row = document.createElement('div');
+      row.className = 'provider-row';
+      row.innerHTML = `
+        <input type="text" class="provider-url" placeholder="https://smm-provider.com/api" value="${url}" />
+        <button type="button" class="btn-remove" title="Remove">×</button>
+      `;
+      row.querySelector('.btn-remove').addEventListener('click', () => {
+        row.remove();
+      });
+      providerList.appendChild(row);
+    }
+
+    addProviderRow();
+
+    addBtn.addEventListener('click', () => addProviderRow());
+
+    submitBtn.addEventListener('click', async () => {
+      const urls = Array.from(document.querySelectorAll('.provider-url'))
+        .map(i => i.value.trim())
+        .filter(Boolean);
+
+      if (urls.length === 0) {
+        alert('Kam se kam ek provider URL add karo');
+        return;
+      }
+
+      const serviceId = document.getElementById('service-id').value.trim();
+      const link = document.getElementById('link').value.trim();
+      const quantity = document.getElementById('quantity').value.trim();
+
+      if (!serviceId || !link || !quantity) {
+        alert('Service ID, Link aur Quantity sab bharna zaroori hai');
+        return;
+      }
+
+      submitBtn.disabled = true;
+      submitBtn.textContent = 'Sending...';
+      resultBox.style.display = 'none';
+
+      try {
+        const res = await fetch('/api/smm', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'x-providers': urls.join(','),
+            'x-provider-index': '0'
+          },
+          body: JSON.stringify({
+            service_id: serviceId,
+            link: link,
+            quantity: quantity
+          })
+        });
+
+        const data = await res.json().catch(() => ({ raw: await res.text() }));
+
+        resultBox.style.display = 'block';
+        resultBox.textContent = `Status: ${res.status}\n\n${JSON.stringify(data, null, 2)}`;
+      } catch (err) {
+        resultBox.style.display = 'block';
+        resultBox.textContent = `Error: ${err.message}`;
+      } finally {
+        submitBtn.disabled = false;
+        submitBtn.textContent = 'Send Order to SMM API';
+      }
+    });
+  </script>
+
+</body>
+</html>
