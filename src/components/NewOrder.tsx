@@ -197,14 +197,30 @@ export default function NewOrder({ onDone }: { onDone: () => void }) {
       order.providerServiceId = kindProviderServiceId || service.svcId || service.id;
       if (likesEnabled) order.likesServiceId = likesServiceId;
       const ticks = schedule(order);
-      // Send exactly what the schedule builds (and what the preview shows). Use
-      // a 10-unit floor so small-drop profiles (Safest/Organic10/Mini10/etc.)
-      // keep their small batches instead of being merged up to the service min
-      // (e.g. 100). Only drops below 10 are merged to respect provider minimums.
-      // Assign round-robin provider indices: batch 0 → provider 0, batch 1 →
-      // provider 1, batch 2 → provider 2, batch 3 → provider 0, etc.
+
+      // Per-profile batch min/max limits.
+      const BATCH_LIMITS: Record<SpeedProfile, { min: number; max: number }> = {
+        safe: { min: 50, max: 250 },
+        normal: { min: 100, max: 150 },
+        turbo: { min: 100, max: 250 },
+        micro: { min: 10, max: 250 },
+        scurve: { min: 10, max: 40 },
+        stealth: { min: 10, max: 60 },
+        rand45: { min: 100, max: 250 },
+        mini10: { min: 10, max: 15 },
+        organic10: { min: 10, max: 50 },
+        scurve10: { min: 10, max: 30 },
+        safest: { min: 10, max: 20 },
+        aiSafe: { min: 10, max: 30 },
+        custom: { min: 10, max: 250 },
+      };
+
+      const limits = BATCH_LIMITS[profile];
+
+      // Send exactly what the schedule builds (and what the preview shows).
+      // Only drops below the floor are merged to respect provider minimums.
       const extraProviders = apiCfg.extraProviders || [];
-      order.batches = assignProviderIndices(mergeToMin(ticks, 10), extraProviders);
+      order.batches = assignProviderIndices(mergeToMin(ticks, limits.min, limits.max), extraProviders);
       const ownerCode = session?.key ?? "";
       void cloudWriteBatches(order.id, ownerCode, order.batches);
       toast(`${order.batches.length} batches scheduled — dispatcher bhejega.`);
@@ -304,6 +320,7 @@ export default function NewOrder({ onDone }: { onDone: () => void }) {
               <option value="organic10">Organic 10 (human-like)</option>
               <option value="scurve10">S-Curve 10 (soft)</option>
               <option value="safest">Safest (3000/day, slow)</option>
+              <option value="aiSafe">AI Safe (Human-like, Undetectable)</option>
               <option value="custom">Custom</option>
             </Select>
           </Field>

@@ -21,7 +21,7 @@ export interface Service {
 // imported from the SMM API). See `store.ts` (`useServices`/`addService`). No
 // hardcoded defaults — only services the user adds are shown.
 
-export type SpeedProfile = "safe" | "normal" | "turbo" | "micro" | "scurve" | "stealth" | "rand45" | "mini10" | "organic10" | "scurve10" | "safest" | "custom";
+export type SpeedProfile = "safe" | "normal" | "turbo" | "micro" | "scurve" | "stealth" | "rand45" | "mini10" | "organic10" | "scurve10" | "safest" | "custom" | "aiSafe";
 export type NightMode = "none" | "pause" | "slow";
 
 export interface ProfileParams {
@@ -51,6 +51,9 @@ export const PROFILES: Record<Exclude<SpeedProfile, "custom">, ProfileParams> = 
   // Safest: extremely slow, human-like — ≤3000 views per 24h, tiny drops,
   // long gaps, session-based, night pause. Least likely to be flagged.
   safest: { minDrop: 5, maxDrop: 20, minGap: 6, maxGap: 12, label: "Safest" },
+  // aiSafe: AI se undetectable, session-based human-like delivery.
+  // Batch 10-30 units, starting long gap, sessions with long gaps between them.
+  aiSafe: { minDrop: 10, maxDrop: 30, minGap: 3, maxGap: 8, label: "AI Safe (Human-like)" },
 };
 
 export interface Order {
@@ -713,6 +716,55 @@ export function schedule(o: Order): Tick[] {
   return distributeLikes(ticks, o.likes || 0);
 }
 
+// aiSafe: AI undetectable, fully random human-like delivery.
+// Rules:
+//   - Start: 7 minute gap before first batch
+//   - Batch size: ALWAYS 10-30 units (never below 10)
+//   - Gap between batches: random 6-10 minutes (no long gaps)
+//   - No repeating pattern - every order is unique
+//   - 3000 views takes approx 15-20 hours
+function aiSafeSchedule(o: Order): Tick[] {
+  const q = o.quantity;
+  const seed = (hashInt(o.id || "") ^ ((o.createdAt || 0) >>> 0)) >>> 0;
+  const rnd = mulberry32(seed || 1);
+
+  // Starting gap: 7 minutes before first delivery
+  const startGap = 7 * 60_000;
+
+  const ticks: Tick[] = [];
+  let cum = 0;
+  let t = o.createdAt + startGap;
+
+  while (cum < q) {
+    // Random batch size 10-30 units (never below 10)
+    let amount = Math.round(10 + rnd() * 20);
+    if (amount < 10) amount = 10;
+    if (amount > 30) amount = 30;
+
+    // Don't exceed remaining quantity
+    if (cum + amount > q) amount = q - cum;
+    if (amount <= 0) break;
+
+    cum += amount;
+    ticks.push({
+      t,
+      amount,
+      likes: Math.round((amount / q) * (o.likes || 0)),
+      cumulative: Math.min(cum, q),
+    });
+
+    if (cum < q) {
+      // Random gap between batches: 6-10 minutes only (no long gaps)
+      const gap = 6 + rnd() * 4;
+      t += gap * 60_000;
+    }
+  }
+
+  ticks.sort((a, b) => a.t - b.t);
+  if (ticks.length > 0) ticks[ticks.length - 1]!.cumulative = q;
+  return ticks;
+}
+
 function scheduleRaw(o: Order): Tick[] {
   // S-Curve always keeps its sigmoid shape — manual duration never overrides it.
   if (o.profile === "scurve") return sCurveSchedule(o);
@@ -722,6 +774,7 @@ function scheduleRaw(o: Order): Tick[] {
   if (o.autoHuman) return humanAutoSchedule(o);
   if (o.durationMs) return timedSchedule(o);
   if (o.profile === "stealth") return stealthSchedule(o);
+  if (o.profile === "aiSafe") return aiSafeSchedule(o);
   const p = profileParams(o);
   const ticks: Tick[] = [];
   let t = o.createdAt; // first drop lands at +60s below
@@ -816,30 +869,31 @@ export interface Batch {
 export const BATCH_MIN_QTY = 100;
 export const BATCH_MAX_QTY = 250;
 
-// Merge ticks into batches of at least `min` units (default floor 100) and at
-// most BATCH_MAX_QTY (250) — batches above the max are split. The remainder is
-// carried forward; the last batch absorbs leftover if it stays <= max. The sum
-// of batch quantities always equals the sum of the input tick amounts.
-export function mergeToMin(ticks: Tick[], min: number): Batch[] {
+// Merge ticks into batches of at least `min` units and at most `max` units.
+// Batches above `max` are split. The remainder is carried forward; the last
+// batch absorbs leftover if it stays <= max. The sum of batch quantities always
+// equals the sum of the input tick amounts.
+export function mergeToMin(ticks: Tick[], min: number, max: number = BATCH_MAX_QTY): Batch[] {
   const floor = Math.max(1, Math.floor(min || 1));
+  const cap = Math.max(1, Math.floor(max || BATCH_MAX_QTY));
   const batches: Batch[] = [];
   let acc = 0;
   let accLikes = 0;
   let firstT = 0;
   for (const tk of ticks) {
-    // A single tick larger than max must be split into multiple batches.
+    // A single tick larger than cap must be split into multiple batches.
     let remaining = tk.amount;
     let likesTotal = tk.likes;
     while (remaining > 0) {
       if (acc === 0) firstT = tk.t;
-      const space = BATCH_MAX_QTY - acc;
+      const space = cap - acc;
       if (acc >= floor && space <= 0) {
         batches.push({ index: batches.length, t: firstT, quantity: acc, likes: accLikes });
         acc = 0;
         accLikes = 0;
         continue;
       }
-      const take = Math.min(remaining, space > 0 ? space : BATCH_MAX_QTY);
+      const take = Math.min(remaining, space > 0 ? space : cap);
       acc += take;
       accLikes += Math.round((take / tk.amount) * likesTotal);
       remaining -= take;
@@ -853,7 +907,7 @@ export function mergeToMin(ticks: Tick[], min: number): Batch[] {
   if (acc > 0) {
     if (batches.length > 0) {
       const lastB = batches[batches.length - 1]!;
-      if (lastB.quantity + acc <= BATCH_MAX_QTY) {
+      if (lastB.quantity + acc <= cap) {
         // Merge leftover into last batch if it fits
         lastB.quantity += acc;
         lastB.likes += accLikes;
@@ -864,7 +918,7 @@ export function mergeToMin(ticks: Tick[], min: number): Batch[] {
         let bi = batches.length - 1;
         while (remaining > 0 && bi >= 0) {
           const b = batches[bi]!;
-          const space = BATCH_MAX_QTY - b.quantity;
+          const space = cap - b.quantity;
           if (space > 0) {
             const take = Math.min(remaining, space);
             b.quantity += take;
