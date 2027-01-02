@@ -132,7 +132,10 @@ export const useApiCfg = () => useStored<ApiCfg>(K_API_CFG(), EMPTY_API);
 export const getApiCfg = () => read<ApiCfg>(K_API_CFG(), EMPTY_API);
 export function saveApiCfg(cfg: ApiCfg) {
   write(K_API_CFG(), cfg);
-  if (isSupabaseReady()) cloudWriteApiCfg(cfg);
+  if (isSupabaseReady()) {
+    const s = read<Session | null>(K_SESSION, null);
+    cloudWriteApiCfg(cfg, s?.key || "global");
+  }
 }
 
 /* ---- services (user-added + API imported — single unified list) ---- */

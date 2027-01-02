@@ -258,15 +258,15 @@ export function cloudWatchTx(cb: (list: Tx[]) => void) {
 
 /* ---- SMM API config (api_configs) ---- */
 
-export function cloudWriteApiCfg(cfg: ApiCfg) {
+export function cloudWriteApiCfg(cfg: ApiCfg, ownerCode?: string) {
   const sb = getSupabase();
   if (!sb || !isSupabaseReady()) return;
-  // Shared provider config: one row (owner_code='global') so the dispatcher can
-  // always find it regardless of which access key placed the order.
+  const owner = ownerCode || currentOwnerCode() || "global";
+  // Shared provider config: one row per owner_code so each user gets their own config
   sb.from("api_configs")
     .upsert(
       {
-        owner_code: "global",
+        owner_code: owner,
         url: cfg.url,
         key: cfg.key,
         providers: cfg.providers || {},
