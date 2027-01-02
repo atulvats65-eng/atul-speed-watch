@@ -20,6 +20,7 @@
 //   - balance    : check provider balance     (e.g. POST /api/smm/balance)
 //   - health     : check provider health      (e.g. POST /api/smm/health)
 //   - stats      : order stats (placed vs delivered) (e.g. POST /api/smm/stats)
+//   - providers-status : balance + health for ALL providers   (e.g. POST /api/smm/providers-status)
 
 import { forwardFetch } from "../guard.mjs";
 
@@ -258,6 +259,72 @@ async function handleHealth(req, res, ctx) {
   }
 }
 
+// ---- Action: providers status (balance + health for all providers) ----
+async function handleProvidersStatus(req, res, ctx) {
+  const bodyResult = await readBody(req);
+  if (bodyResult.error) {
+    res.status(bodyResult.status).json({ error: bodyResult.error });
+    return;
+  }
+  let parsed;
+  try {
+    parsed = JSON.parse(bodyResult.body || "{}");
+  } catch {
+    parsed = {};
+  }
+
+  // Collect all providers from headers + body
+  const providers = [];
+  if (ctx.providers && ctx.providers.length > 0) {
+    ctx.providers.forEach((url, i) => {
+      providers.push({ url, index: i, key: parsed.key || "" });
+    });
+  } else if (ctx.target) {
+    providers.push({ url: ctx.target, index: 0, key: parsed.key || "" });
+  }
+
+  // Also accept providers array from body
+  if (parsed.providers && Array.isArray(parsed.providers)) {
+    parsed.providers.forEach((p, i) => {
+      providers.push({ url: p.url || p, index: i, key: p.key || parsed.key || "" });
+    });
+  }
+
+  if (providers.length === 0) {
+    res.status(400).json({ error: "No providers configured" });
+    return;
+  }
+
+  const results = [];
+  for (const p of providers) {
+    try {
+      const balancePayload = { key: p.key, action: "balance" };
+      const result = await proxyJson(p.url, req, JSON.stringify(balancePayload));
+      const isHealthy = result.status === 200 && result.data && !result.data.error;
+      results.push({
+        index: p.index,
+        provider: p.url,
+        healthy: isHealthy,
+        status: isHealthy ? "healthy" : "not_healthy",
+        balance: result.data?.balance || result.data?.data?.balance || null,
+        raw: result.data,
+      });
+    } catch (e) {
+      results.push({
+        index: p.index,
+        provider: p.url,
+        healthy: false,
+        status: "not_healthy",
+        balance: null,
+        error: e instanceof Error ? e.message : String(e),
+      });
+    }
+  }
+
+  setRotationHeaders(res, ctx.nextIndex, ctx.target, ctx.providers ? ctx.providers.join(",") : "");
+  res.status(200).json({ ok: true, providers: results, total: results.length });
+}
+
 // ---- Action: order stats (placed vs delivered) ----
 async function handleStats(req, res, ctx) {
   const bodyResult = await readBody(req);
@@ -481,6 +548,12 @@ export default async function handler(req, res) {
   // Order stats: placed vs delivered
   if (action === "stats") {
     await handleStats(replayReq, res, ctx);
+    return;
+  }
+
+  // Providers status: balance + health for all providers
+  if (action === "providers-status" || action === "providers_status") {
+    await handleProvidersStatus(replayReq, res, ctx);
     return;
   }
 
