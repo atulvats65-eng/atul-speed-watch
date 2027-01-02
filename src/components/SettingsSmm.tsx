@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { saveApiCfg, saveApiServices, useApiCfg, useApiServices } from "../lib/store";
 import type { ApiService } from "../lib/store";
 import type { ServiceKind } from "../lib/engine";
@@ -7,6 +7,14 @@ import { Button, Card, Field, Input } from "./ui";
 import { toast } from "./Toast";
 
 type ProviderRow = { url: string; key: string };
+type ProviderStatus = {
+  url: string;
+  healthy: boolean;
+  status: string;
+  balance: string | null;
+  loading: boolean;
+  error: string | null;
+};
 
 const KINDS: ServiceKind[] = ["views", "likes", "followers", "comments", "shares", "saves", "reposts"];
 const KIND_LABEL: Record<ServiceKind, string> = {
@@ -30,6 +38,7 @@ export default function SettingsSmm() {
   );
   const [busy, setBusy] = useState(false);
   const [balance, setBalance] = useState<string | null>(null);
+  const [providerStatuses, setProviderStatuses] = useState<Record<string, ProviderStatus>>({});
   const [kindInputs, setKindInputs] = useState<Record<ServiceKind, { url: string; key: string; serviceId: string }>>(() => {
     const m = {} as Record<ServiceKind, { url: string; key: string; serviceId: string }>;
     for (const k of KINDS) m[k] = { ...(saved.providers?.[k] || { url: "", key: "" }), serviceId: saved.providers?.[k]?.serviceId || "" };
@@ -91,6 +100,71 @@ export default function SettingsSmm() {
       toast(e instanceof Error ? e.message : "Connect failed", "error");
     } finally {
       setBusy(false);
+    }
+  };
+
+  const fetchProvidersStatus = async () => {
+    if (!saved.key || !saved.url) {
+      toast("Pehle Connect & Test dabayein.", "error");
+      return;
+    }
+
+    // Collect all providers: main + extra + per-kind
+    const allProviders: Array<{ url: string; key: string }> = [];
+    if (saved.url && saved.key) {
+      allProviders.push({ url: saved.url.trim(), key: saved.key.trim() });
+    }
+    extraProviders.forEach((p) => {
+      if (p.url.trim() && p.key.trim()) {
+        allProviders.push({ url: p.url.trim(), key: p.key.trim() });
+      }
+    });
+    KINDS.forEach((k) => {
+      const p = kindInputs[k];
+      if (p.url.trim() && p.key.trim()) {
+        allProviders.push({ url: p.url.trim(), key: p.key.trim() });
+      }
+    });
+
+    // Deduplicate by url
+    const unique = allProviders.filter(
+      (v, i, a) => a.findIndex((x) => x.url === v.url) === i
+    );
+
+    const statuses: Record<string, ProviderStatus> = {};
+    unique.forEach((p) => {
+      statuses[p.url] = { url: p.url, healthy: false, status: "checking", balance: null, loading: true, error: null };
+    });
+    setProviderStatuses(statuses);
+
+    try {
+      const res = await fetch("/api/smm/providers-status", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          key: saved.key.trim(),
+          providers: unique.map((p) => ({ url: p.url, key: p.key })),
+        }),
+      });
+      const data = await res.json();
+      if (data.ok && data.providers) {
+        const updated: Record<string, ProviderStatus> = {};
+        data.providers.forEach((pr: any) => {
+          updated[pr.provider] = {
+            url: pr.provider,
+            healthy: pr.healthy,
+            status: pr.status,
+            balance: pr.balance ?? null,
+            loading: false,
+            error: pr.error ?? null,
+          };
+        });
+        setProviderStatuses(updated);
+      } else {
+        toast(data.error || "Status fetch failed", "error");
+      }
+    } catch (e) {
+      toast(e instanceof Error ? e.message : "Fetch failed", "error");
     }
   };
 
@@ -174,37 +248,55 @@ export default function SettingsSmm() {
             Har ek order ke baad order dusre provider pe switch hoga (round-robin).
           </p>
           <div className="space-y-2">
-            {extraProviders.map((p, i) => (
-              <div key={i} className="grid gap-2 sm:grid-cols-[1fr_1fr_120px]">
-                <Input
-                  placeholder="https://provider.com/api/v2"
-                  value={p.url}
-                  onChange={(e) => {
-                    const next = [...extraProviders];
-                    next[i] = { ...next[i], url: e.target.value };
-                    setExtraProviders(next);
-                  }}
-                />
-                <Input
-                  type="password"
-                  placeholder="API key"
-                  value={p.key}
-                  onChange={(e) => {
-                    const next = [...extraProviders];
-                    next[i] = { ...next[i], key: e.target.value };
-                    setExtraProviders(next);
-                  }}
-                />
-                <Button
-                  variant="destructive"
-                  size="sm"
-                  onClick={() => setExtraProviders(extraProviders.filter((_, j) => j !== i))}
-                  disabled={extraProviders.length === 1}
-                >
-                  ×
-                </Button>
-              </div>
-            ))}
+            {extraProviders.map((p, i) => {
+              const st = providerStatuses[p.url];
+              return (
+                <div key={i} className="grid gap-2 sm:grid-cols-[1fr_1fr_120px_140px]">
+                  <Input
+                    placeholder="https://provider.com/api/v2"
+                    value={p.url}
+                    onChange={(e) => {
+                      const next = [...extraProviders];
+                      next[i] = { ...next[i], url: e.target.value };
+                      setExtraProviders(next);
+                    }}
+                  />
+                  <Input
+                    type="password"
+                    placeholder="API key"
+                    value={p.key}
+                    onChange={(e) => {
+                      const next = [...extraProviders];
+                      next[i] = { ...next[i], key: e.target.value };
+                      setExtraProviders(next);
+                    }}
+                  />
+                  <div className="flex items-center gap-2 px-2 py-1 rounded bg-slate-50 text-xs border">
+                    {st?.loading ? (
+                      <span className="text-blue-600 animate-pulse">Checking…</span>
+                    ) : st?.healthy ? (
+                      <>
+                        <span className="text-green-600 font-semibold">✓ Healthy</span>
+                        <span className="text-slate-500">₹{st.balance ?? "—"}</span>
+                      </>
+                    ) : (
+                      <>
+                        <span className="text-red-600 font-semibold">✗ Down</span>
+                        <span className="text-slate-500">₹{st.balance ?? "—"}</span>
+                      </>
+                    )}
+                  </div>
+                  <Button
+                    variant="destructive"
+                    size="sm"
+                    onClick={() => setExtraProviders(extraProviders.filter((_, j) => j !== i))}
+                    disabled={extraProviders.length === 1}
+                  >
+                    ×
+                  </Button>
+                </div>
+              );
+            })}
           </div>
         </div>
 
@@ -225,39 +317,64 @@ export default function SettingsSmm() {
             (main provider ki jagah). Khali chhodo to main provider use hoga.
           </p>
           <div className="space-y-3">
-            {KINDS.map((k) => (
-              <div key={k} className="grid gap-3 sm:grid-cols-[130px_1fr_1fr_120px]">
-                <div className="flex items-center font-medium text-slate-700">{KIND_LABEL[k]}</div>
-                <Input
-                  placeholder="https://provider.com/api/v2"
-                  value={kindInputs[k].url}
-                  onChange={(e) =>
-                    setKindInputs((m) => ({ ...m, [k]: { ...m[k], url: e.target.value } }))
-                  }
-                />
-                <Input
-                  type="password"
-                  placeholder="API key"
-                  value={kindInputs[k].key}
-                  onChange={(e) =>
-                    setKindInputs((m) => ({ ...m, [k]: { ...m[k], key: e.target.value } }))
-                  }
-                />
-                <Input
-                  placeholder="Service ID"
-                  value={kindInputs[k].serviceId}
-                  onChange={(e) =>
-                    setKindInputs((m) => ({ ...m, [k]: { ...m[k], serviceId: e.target.value } }))
-                  }
-                />
-              </div>
-            ))}
+            {KINDS.map((k) => {
+              const st = providerStatuses[kindInputs[k].url];
+              return (
+                <div key={k} className="grid gap-3 sm:grid-cols-[130px_1fr_1fr_120px_140px]">
+                  <div className="flex items-center font-medium text-slate-700">{KIND_LABEL[k]}</div>
+                  <Input
+                    placeholder="https://provider.com/api/v2"
+                    value={kindInputs[k].url}
+                    onChange={(e) =>
+                      setKindInputs((m) => ({ ...m, [k]: { ...m[k], url: e.target.value } }))
+                    }
+                  />
+                  <Input
+                    type="password"
+                    placeholder="API key"
+                    value={kindInputs[k].key}
+                    onChange={(e) =>
+                      setKindInputs((m) => ({ ...m, [k]: { ...m[k], key: e.target.value } }))
+                    }
+                  />
+                  <Input
+                    placeholder="Service ID"
+                    value={kindInputs[k].serviceId}
+                    onChange={(e) =>
+                      setKindInputs((m) => ({ ...m, [k]: { ...m[k], serviceId: e.target.value } }))
+                    }
+                  />
+                  <div className="flex items-center gap-2 px-2 py-1 rounded bg-slate-50 text-xs border">
+                    {st?.loading ? (
+                      <span className="text-blue-600 animate-pulse">Checking…</span>
+                    ) : st?.healthy ? (
+                      <>
+                        <span className="text-green-600 font-semibold">✓ Healthy</span>
+                        <span className="text-slate-500">₹{st.balance ?? "—"}</span>
+                      </>
+                    ) : (
+                      <>
+                        <span className="text-red-600 font-semibold">✗ Down</span>
+                        <span className="text-slate-500">₹{st.balance ?? "—"}</span>
+                      </>
+                    )}
+                  </div>
+                </div>
+              );
+            })}
           </div>
         </div>
 
         <div className="flex flex-wrap items-center gap-3">
           <Button onClick={connect} disabled={busy}>
             {busy ? "Working…" : "Connect & Test"}
+          </Button>
+          <Button
+            onClick={fetchProvidersStatus}
+            disabled={busy || !configured}
+            className="bg-blue-50 text-blue-700 hover:bg-blue-100 border border-blue-200"
+          >
+            Check All Status
           </Button>
           <Button onClick={importServices} disabled={busy || !configured} className="bg-slate-200 text-slate-800 hover:bg-slate-300">
             Import services
