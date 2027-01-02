@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { saveApiCfg, saveApiServices, useApiCfg, useApiServices } from "../lib/store";
 import type { ApiService } from "../lib/store";
 import type { ServiceKind } from "../lib/engine";
@@ -251,7 +251,7 @@ export default function SettingsSmm() {
             {extraProviders.map((p, i) => {
               const st = providerStatuses[p.url];
               return (
-                <div key={i} className="grid gap-2 sm:grid-cols-[1fr_1fr_120px_140px]">
+                <div key={i} className="grid gap-2 sm:grid-cols-4">
                   <Input
                     placeholder="https://provider.com/api/v2"
                     value={p.url}
@@ -320,7 +320,7 @@ export default function SettingsSmm() {
             {KINDS.map((k) => {
               const st = providerStatuses[kindInputs[k].url];
               return (
-                <div key={k} className="grid gap-3 sm:grid-cols-[130px_1fr_1fr_120px_140px]">
+                <div key={k} className="grid gap-3 sm:grid-cols-4">
                   <div className="flex items-center font-medium text-slate-700">{KIND_LABEL[k]}</div>
                   <Input
                     placeholder="https://provider.com/api/v2"
