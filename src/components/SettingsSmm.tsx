@@ -239,7 +239,6 @@ export default function SettingsSmm() {
             <h3 className="mb-1 text-sm font-semibold text-slate-800">Extra Providers (Rotation)</h3>
             <Button
               onClick={() => setExtraProviders([...extraProviders, { url: "", key: "" }])}
-              size="sm"
             >
               + Add Provider
             </Button>
@@ -287,8 +286,6 @@ export default function SettingsSmm() {
                     )}
                   </div>
                   <Button
-                    variant="destructive"
-                    size="sm"
                     onClick={() => setExtraProviders(extraProviders.filter((_, j) => j !== i))}
                     disabled={extraProviders.length === 1}
                   >
